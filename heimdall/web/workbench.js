@@ -5,7 +5,7 @@ import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
 import { JobTracker } from "./jobs.js";
 import { allPlanes, fractionalChannel, measurementMarks, planeInfo, CHANNELS, DETECTOR_RANGE_UM } from "./bands.js";
-import { buildEpochs, dwell, formatEpoch, gaps, positions } from "./timeline.js";
+import { buildEpochs, dwell, findEpoch, formatEpoch, gaps, positions } from "./timeline.js";
 import { TwinView } from "./twin.js";
 import { action, badge, details, empty, facts, finite, h, json, label, list, number, para, stack, svg, table, traceView } from "./records.js";
 import { answerPage, compareView, deeperPage, evidencePage, followupView, historyPage, jobView } from "./views.js";
@@ -580,7 +580,10 @@ function epochRows() {
 let epochCache = { key: null, value: [] };
 function epochs() {
   const key = `${state.gen}|${JSON.stringify(state.filters)}|${state.loading}`;
-  if (epochCache.key !== key) epochCache = { key, value: buildEpochs(epochRows().filter((r) => matches(r))) };
+  if (epochCache.key !== key) {
+    epochCache = { key, value: buildEpochs(epochRows().filter((r) => matches(r))) };
+    $("epoch-match-result").textContent = "";
+  }
   return epochCache.value;
 }
 
@@ -588,6 +591,7 @@ function renderRibbon() {
   const eps = epochs();
   $("ribbon").hidden = !eps.length;
   $("time-empty").hidden = Boolean(eps.length);
+  $("play").disabled = eps.length < 2;
   $("time-readout").textContent = state.frame && eps.some(e => e.id === state.frame)
     ? formatEpoch(eps.find(e => e.id === state.frame).mjd).split(" · ")[0] : "All visits";
   if (!eps.length) return;
@@ -612,6 +616,7 @@ function renderRibbon() {
 
 function setEpoch(i, { push = false } = {}) {
   const eps = epochs();
+  $("epoch-match-result").textContent = "";
   state.frame = eps[Math.max(0, Math.min(eps.length - 1, i))]?.id || null;
   state.frameIds = [...frameIds()];
   followEpochInTwin();
@@ -649,13 +654,16 @@ function play() {
   state.playing = true;
   $("play").innerHTML = svg("pause");
   $("play").setAttribute("aria-label", "Pause playback");
-  let i = Math.max(0, eps.findIndex((e) => e.id === state.frame));
-  if (i >= eps.length - 1) i = 0;
+  const direction = Number($("time-direction").value);
+  const end = direction === 1 ? eps.length - 1 : 0;
+  let i = eps.findIndex((e) => e.id === state.frame);
+  if (i < 0 || i === end) i = direction === 1 ? 0 : eps.length - 1;
   const step = () => {
     if (!state.playing) return;
     setEpoch(i);
-    if (i >= eps.length - 1) return stopPlayback("end of the recorded epochs");
-    state.timer = setTimeout(() => { i++; step(); }, dwell(eps, i, state.spacing, state.speed));
+    if (i === end) return stopPlayback("end of the recorded epochs");
+    const next = i + direction;
+    state.timer = setTimeout(() => { i = next; step(); }, dwell(eps, Math.min(i, next), state.spacing, state.speed));
   };
   step();
 }
@@ -1200,7 +1208,29 @@ function bind() {
   $("play").onclick = play;
   $("epoch-prev").onclick = () => { stopPlayback(); setEpoch(Math.max(0, epochs().findIndex((x) => x.id === state.frame) - 1), { push: true }); };
   $("epoch-next").onclick = () => { stopPlayback(); setEpoch(epochs().findIndex((x) => x.id === state.frame) + 1, { push: true }); };
-  $("show-all").onclick = () => { stopPlayback(); state.frame = null; syncUrl(true); renderVisuals(); };
+  $("show-all").onclick = () => { stopPlayback(); state.frame = null; $("epoch-match-result").textContent = ""; syncUrl(true); renderVisuals(); };
+  $("time-direction").onchange = () => { if (state.playing) { stopPlayback(); play(); } };
+  $("epoch-format").onchange = () => {
+    const format = $("epoch-format").value;
+    const value = $("epoch-value");
+    value.value = "";
+    value.type = { utc: "datetime-local", mjd: "number", observation: "text" }[format];
+    $("epoch-value-label").textContent = { utc: "UTC instant", mjd: "Modified Julian Date", observation: "Exact exposure ID" }[format];
+    $("epoch-match-label").hidden = format === "observation";
+    $("epoch-match-result").textContent = "";
+  };
+  $("epoch-search").onsubmit = (event) => {
+    event.preventDefault();
+    const result = findEpoch(epochs(), $("epoch-format").value, $("epoch-value").value, $("epoch-match").value);
+    stopPlayback();
+    if (result.error) { $("epoch-match-result").textContent = result.error; return; }
+    setEpoch(result.index, { push: true });
+    if (result.observation) select("observation", result.observation);
+    const offset = result.offsetDays * 86400;
+    $("epoch-match-result").textContent = result.observation ? `Located exposure ${result.observation}.`
+      : offset === 0 ? "The requested instant matches the recorded epoch start."
+      : `Observed epoch starts ${Math.abs(offset).toLocaleString(undefined, { maximumFractionDigits: 2 })} s ${offset < 0 ? "before" : "after"} the requested instant.`;
+  };
   $("spacing").onchange = () => { state.spacing = $("spacing").value; renderRibbon(); };
   $("speed").onchange = () => { state.speed = Number($("speed").value); };
   $("ribbon-track").addEventListener("keydown", (e) => {

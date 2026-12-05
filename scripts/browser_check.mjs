@@ -234,6 +234,27 @@ try {
     await click("#show-all");
     return `${n} epochs`;
   });
+  await check("time lookup reports gaps, selects exact exposures and plays in reverse", async () => {
+    const result = await evaluate(`
+      const format = document.querySelector("#epoch-format"), input = document.querySelector("#epoch-value");
+      const form = document.querySelector("#epoch-search"), output = document.querySelector("#epoch-match-result");
+      const change = (el, v) => { el.value = v; el.dispatchEvent(new Event("change")); };
+      change(format, "mjd"); input.value = "100000"; change(document.querySelector("#epoch-match"), "next"); form.requestSubmit();
+      const gap = output.textContent;
+      const epochs = [...document.querySelectorAll("#ribbon-track [data-epoch]")];
+      const end = epochs.at(-1).dataset.epoch;
+      change(format, "observation"); input.value = end; form.requestSubmit();
+      const selected = new URLSearchParams(location.search).get("sel");
+      change(document.querySelector("#time-direction"), "-1"); change(document.querySelector("#speed"), "4");
+      change(document.querySelector("#spacing"), "equal"); document.querySelector("#play").click();
+      return { gap, end, selected, count: epochs.length };
+    `);
+    assert(result.gap.includes("Observed range"), result.gap);
+    assert(result.selected === "observation:" + result.end, "exact exposure was not selected");
+    await waitFor(`Number(document.querySelector("#ribbon-track").getAttribute("aria-valuenow")) < ${result.count}`);
+    await click("#show-all");
+    return "out-of-range interval explained; last exposure selected; playback moved earlier";
+  });
   await check("box selection lists plotted records deterministically", async () => {
     await click("#focus-field");
     await sleep(500);

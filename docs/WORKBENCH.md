@@ -19,7 +19,7 @@ console error. Run `node --test tests/test_frontend_modules.mjs` for the pure mo
 - **Wavelength strip.** Shows all 102 DR1 planes, laid out per the IRSA metadata (planes 51 and 52 are intentionally blank).
   Violet ticks are this record's measurements at their calibrated wavelengths. *Separate* splits the strip into six detector lanes;
   the arrangement is illustrative.
-- **Time ribbon.** Plays only real epochs, spaced by elapsed time or in equal steps. Playback pauses on inspection or when the
+- **Time ribbon.** Use UTC date and time, MJD or an exposure ID to find a recorded visit. The time controls show the signed direction and size of the offset for a nearby visit. Choose nearest, at or before, or at or after the requested instant. Play the recorded epochs forward or backward, spaced by elapsed time or in equal steps. Playback pauses on inspection or when the
   page is hidden.
 - **Compare images.** Aligns two exact cached products on one north-up grid. Modes: side by side (cameras linked or
   independent) and blink. A difference image is offered only when the server marks the pair comparable.

@@ -98,10 +98,18 @@
             <button id="epoch-next" type="button" class="map-button icon" aria-label="Next epoch"><svg><use href="#i-next"></use></svg></button>
             <label>Spacing <select id="spacing"><option value="elapsed">Elapsed time</option><option value="equal">Equal steps</option></select></label>
             <label>Speed <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+            <label>Direction <select id="time-direction"><option value="1">Forward</option><option value="-1">Reverse</option></select></label>
             <button id="show-all" type="button" class="map-button">All epochs</button>
             <output id="frame-label" aria-live="polite"></output>
           </div>
           <div id="ribbon-track" class="ribbon-track" role="slider" tabindex="0" aria-label="Observation epoch" aria-valuemin="1"></div>
+          <form id="epoch-search">
+            <label>Find by <select id="epoch-format"><option value="utc">Date &amp; time (UTC)</option><option value="mjd">MJD (UTC)</option><option value="observation">Exposure ID</option></select></label>
+            <label><span id="epoch-value-label">UTC instant</span><input id="epoch-value" type="datetime-local" step="any" required></label>
+            <label id="epoch-match-label">Visit <select id="epoch-match"><option value="nearest">Nearest observed</option><option value="previous">At or before</option><option value="next">At or after</option></select></label>
+            <button class="map-button" type="submit">Go to visit</button>
+            <output id="epoch-match-result" aria-live="polite"></output>
+          </form>
         </div>
         </div>
         <p id="constellation-credit" class="image-credit" hidden></p>

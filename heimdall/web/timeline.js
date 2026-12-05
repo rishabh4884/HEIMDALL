@@ -13,6 +13,34 @@ export function formatEpoch(mjd) {
   return d ? `MJD ${mjd.toFixed(4)} · ${d.toISOString().slice(0, 16).replace("T", " ")} UTC` : "—";
 }
 
+/** Resolve an instant against observed epoch starts. Equal-distance ties go to the earlier visit. */
+export function findEpoch(epochs, format, input, relation = "nearest") {
+  const value = input.trim();
+  if (!value) return { error: "Enter a time or an exposure ID." };
+  if (format === "observation") {
+    const index = epochs.findIndex(e => e.observations.some(o => o.obs_id === value));
+    return index < 0 ? { error: "This exposure is outside the current record or filters." } : { index, observation: value };
+  }
+  let requested;
+  if (format === "mjd") requested = Number(value);
+  else {
+    // datetime-local supplies wall-clock fields. This instrument always interprets them as UTC.
+    const utc = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?$/.test(value) ? Date.parse(value + "Z") : NaN;
+    requested = utc / 86400000 + 40587;
+  }
+  if (!Number.isFinite(requested)) return { error: "Enter a valid UTC instant or numeric MJD." };
+  let index = -1;
+  for (const [i, e] of epochs.entries()) {
+    const delta = e.mjd - requested;
+    if ((relation === "previous" && delta > 0) || (relation === "next" && delta < 0)) continue;
+    if (index < 0 || Math.abs(delta) < Math.abs(epochs[index].mjd - requested)) index = i;
+  }
+  if (index < 0) return { error: epochs.length
+    ? `No matching visit. Observed range: ${formatEpoch(epochs[0].mjd)} to ${formatEpoch(epochs.at(-1).mjd)}.`
+    : "No dated visits in the current selection." };
+  return { index, offsetDays: epochs[index].mjd - requested };
+}
+
 /**
  * Build epochs from observation-like rows {obs_id, mjd, detector?, wavelength_um?, usable?, reasons?}.
  * Returns ascending epochs with their observations, excluded ones kept and labelled.

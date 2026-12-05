@@ -5,7 +5,7 @@ import { identify, parse, parseCoordinates, serialize, orderItems, targetOfVersi
 import { ApiClient, FAILURE, classify, describe } from "../heimdall/web/api.js";
 import { JobTracker, summarize, ACTIVE_MS, BACKOFF_MS } from "../heimdall/web/jobs.js";
 import { planeInfo, allPlanes, fractionalChannel, measurementMarks } from "../heimdall/web/bands.js";
-import { buildEpochs, positions, gaps, dwell, formatEpoch } from "../heimdall/web/timeline.js";
+import { buildEpochs, positions, gaps, dwell, findEpoch, formatEpoch } from "../heimdall/web/timeline.js";
 import { insidePolygon, area } from "../heimdall/web/sky.js";
 
 test("view links round-trip every reproducible part and never carry credentials", () => {
@@ -164,4 +164,16 @@ test("region geometry: even-odd containment and area", () => {
   const sq = [[0, 0], [10, 0], [10, 10], [0, 10]];
   assert.ok(insidePolygon(5, 5, sq)); assert.ok(!insidePolygon(15, 5, sq));
   assert.equal(area(sq), 100);
+});
+
+test("time lookup resolves UTC, fractional MJD and simultaneous exposures with explicit gap handling", () => {
+  const epochs = buildEpochs([{ obs_id: "a", mjd: 40587 }, { obs_id: "b", mjd: 40587.00001 }, { obs_id: "c", mjd: 40588 }]);
+  assert.deepEqual(findEpoch(epochs, "utc", "1970-01-01T12:00"), { index: 0, offsetDays: -.5 });
+  assert.deepEqual(findEpoch(epochs, "mjd", "40587.5", "next"), { index: 1, offsetDays: .5 });
+  assert.deepEqual(findEpoch(epochs, "mjd", "40588", "previous"), { index: 1, offsetDays: 0 });
+  assert.deepEqual(findEpoch(epochs, "observation", "b"), { index: 0, observation: "b" });
+  assert.match(findEpoch(epochs, "mjd", "40589", "next").error, /Observed range/);
+  assert.match(findEpoch(epochs, "observation", "unseen").error, /current record or filters/);
+  assert.ok(findEpoch(epochs, "utc", "garbage").error);
+  assert.ok(findEpoch(epochs, "mjd", "").error);
 });
