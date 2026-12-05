@@ -44,7 +44,7 @@ svg { width: 17px; height: 17px; flex: 0 0 auto; fill: none; stroke: currentColo
 .topbar { min-height: 53px; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px clamp(12px, 1.5vw, 26px); background: var(--surface); border-bottom: 1px solid var(--rule); }
 .brand, .top-actions, .heading-actions { display: flex; align-items: center; gap: 10px; }
 .brand { font-weight: 800; letter-spacing: .105em; white-space: nowrap; }
-.logo { width: 28px; height: 28px; color: var(--accent); stroke-width: 1.5; }
+.logo { display: block; flex: none; }
 .brand-divider { height: 20px; border-left: 1px solid var(--rule); margin-inline: 4px; }
 .brand-sub { font-weight: 500; letter-spacing: 0; color: var(--muted); }
 .quiet, .primary, .map-button { min-height: 36px; border: 1px solid var(--rule); border-radius: 7px; padding: 6px 11px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 650; white-space: nowrap; }

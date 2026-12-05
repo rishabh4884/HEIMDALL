@@ -53,6 +53,9 @@ class WorkbenchTests(unittest.TestCase):
                 self.assertEqual(response.headers.get_content_type(), mime)
                 self.assertIn(excerpt, response.read().decode())
                 self.assertIn("default-src 'self'", response.headers["Content-Security-Policy"])
+        with urllib.request.urlopen(base + "/transit-heron.png", timeout=5) as response:
+            self.assertEqual(response.headers.get_content_type(), "image/png")
+            self.assertEqual(response.read(8), b"\x89PNG\r\n\x1a\n")
         with self.assertRaises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(base + "/api/v1/targets", timeout=5)
         self.assertEqual(error.exception.code, 401)

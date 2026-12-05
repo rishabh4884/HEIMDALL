@@ -503,8 +503,10 @@ def make_handler(api: Api, token: str | None, cors_origin: str | None):
 
     hips_cache = HiPSCache(Path(api.engine.settings.cache_dir), api.engine.settings.offline)
     web = files("heimdall").joinpath("web")
-    # Every module in heimdall/web is served at /<name>.js|.css; nothing else (no directory traversal: fixed name pattern).
-    assets = {"/": ("index.html", "text/html; charset=utf-8")} | {
+    assets = {
+        "/": ("index.html", "text/html; charset=utf-8"),
+        "/transit-heron.png": ("transit-heron.png", "image/png"),
+    } | {
         f"/{item.name}": (item.name, "text/javascript; charset=utf-8" if item.name.endswith(".js") else "text/css; charset=utf-8")
         for item in web.iterdir() if re.fullmatch(r"[a-z][a-z0-9-]*\.(js|css)", item.name)}
 

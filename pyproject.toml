@@ -16,4 +16,4 @@ tls = ["certifi"]
 include = ["heimdall*"]
 
 [tool.setuptools.package-data]
-heimdall = ["web/*.html", "web/*.css", "web/*.js"]
+heimdall = ["web/*.html", "web/*.css", "web/*.js", "web/transit-heron.png"]
