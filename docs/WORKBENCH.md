@@ -49,3 +49,7 @@ The sky map accepts ICRS RA / Dec for searches and evidence. Global DR1 imagery 
 The existing HTTP routes and auth still apply. The workbench connects to the same origin. When the API requires a token, the entered token lives only in the open tab's memory. The added reference routes are `GET /api/v1/runs`, `GET /api/v1/runs/{id}/skymap`, `GET /api/v1/inventory/domains`, and immutable `/api/v1/investigations/{id}/patterns` and `/report`. The configured bind address and access control are still the operator's responsibility.
 
 DR1 Spectral All-Sky Cube: [10.26131/IRSA679](https://doi.org/10.26131/IRSA679). This workbench uses data products from SPHEREx, a joint project of JPL and Caltech funded by NASA. The DR1 spectral images are documented separately at [10.26131/IRSA678](https://doi.org/10.26131/IRSA678).
+
+### Object directory
+
+Open **Objects** to find registered targets, saved coordinate investigations (including attempts), saved field runs, or any of the 88 named IAU sky regions. Filter by name or identifier. Selecting a constellation frames its CDS VI/49 boundary on the map and retains a shareable link. Serpens includes both of its separate outlines. The names are available offline. Drawing the boundary requires the reference catalogue in the cache or a connection.

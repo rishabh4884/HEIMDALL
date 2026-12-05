@@ -380,7 +380,7 @@ export class SkyMap {
       ctx.globalAlpha = key === "inventory" && item.certified ? .3 : .08;
       ctx.fill();
     }
-    ctx.globalAlpha = .55;
+    ctx.globalAlpha = item.selected ? 1 : .55;
     ctx.stroke();
   }
 

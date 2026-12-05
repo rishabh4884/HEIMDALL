@@ -256,12 +256,8 @@ class Api:
             return 200, {"metrics": self.svc.metrics(), "freshness": self.svc.freshness()}
         if route == ("GET", "targets"):
             if len(p) == 1:
-                from .targets.registry import NASA_TARGETS
-                targets = self.engine.targets()
-                for target in targets:
-                    spec = NASA_TARGETS[target["target_id"]]
-                    target["seed"] = {"ra_deg": spec.seed_ra_deg, "dec_deg": spec.seed_dec_deg, "epoch_jyear": spec.seed_epoch_jyear}
-                return 200, {"targets": targets}
+                from .constellations import names
+                return 200, {"targets": self.engine.targets(), "constellations": names()}
             tid = self._target_id(p[1])
             if len(p) == 2:
                 return 200, self._read_json(self.targets_dir / tid / "latest.json", f"no saved investigation for {tid}")

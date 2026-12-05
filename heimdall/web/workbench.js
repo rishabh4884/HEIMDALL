@@ -1,3 +1,4 @@
+import { belongsToRegion, directoryMatch, outlineCamera } from "./directory.js";
 import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
 import { renderChart } from "./charts.js";
@@ -15,7 +16,7 @@ const $ = (id) => document.getElementById(id);
 const client = new ApiClient();
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const state = {
-  targets: [], runs: [], library: "targets", tab: "answer", chart: "motion", axis: 0, trace: [], traceIndex: -1, tableView: false,
+  targets: [], runs: [], groups: [], library: "targets", tab: "answer", chart: "motion", axis: 0, trace: [], traceIndex: -1, tableView: false,
   filters: {}, layers: Object.fromEntries(LAYERS.map((l) => [l, DEFAULT_LAYERS.has(l)])), inventory: [], plane: 2, wavelengths: [],
   record: null, doc: null, claims: null, patterns: null, versions: null, attempt: null, map: null, coverage: null, panelErrors: {},
   selection: null, region: null, frame: null, spacing: "elapsed", speed: 1, separated: false, twinPair: null, gen: 0, health: null, capabilities: null,
@@ -97,7 +98,8 @@ addEventListener("popstate", () => applyUrl(parse(location.search), { fromHistor
 async function applyUrl(parsed, { initial = false, fromHistory = false } = {}) {
   if (parsed.problems.length) notice(parsed.problems.join(" "), "error");
   if (parsed.plane) setPlane(parsed.plane, { silent: true });
-  if (parsed.layers) state.layers = { ...state.layers, ...parsed.layers };
+  state.layers = parsed.layers || Object.fromEntries(LAYERS.map(l => [l, DEFAULT_LAYERS.has(l)]));
+  if (parsed.record?.kind === "constellation" && !parsed.layers) state.layers.constellations = true;
   if (state.layers.constellations) loadConstellations();
   state.filters = { ...parsed.filters };
   state.separated = parsed.separated;
@@ -122,16 +124,27 @@ const sameRecord = (a, b) => (a?.kind || null) === (b?.kind || null) && (a?.id |
 // ---------------------------------------------------------------- records
 async function loadRecord(record, { camera = null, fromHistory = false, push = false } = {}) {
   const gen = ++state.gen;
-  openPanel(record ? "investigations" : "none");
+  openPanel(record && record.kind !== "constellation" ? "investigations" : "none");
   stopPlayback();
   Object.assign(state, { record, doc: null, claims: null, patterns: null, versions: null, attempt: null, map: null, coverage: null, panelErrors: {},
     region: null, notes: null, trace: [], traceIndex: -1, frame: fromHistory ? state.frame : null, loading: Boolean(record), error: "", rowLimit: 400 });
   if (!fromHistory) { state.selection = null; state.tab = "answer"; }
+  if (record?.kind === "constellation" && push) state.layers.constellations = true;
   if (push) syncUrl(true);
   render();
   if (!record) { state.loading = false; return; }
   const live = () => gen === state.gen;
   try {
+    if (record.kind === "constellation") {
+      await loadConstellations();
+      if (!live()) return;
+      const bounds = outlineCamera(list(state.constellations?.outlines), record.id);
+      if (!bounds) state.error = state.constellationsError || `No published boundary found for ${record.id}.`;
+      const view = camera || bounds;
+      if (view) sky.setView(view.ra, view.dec, view.span);
+      state.chart = "observations";
+      return;
+    }
     if (record.kind === "run") {
       const [doc, map] = await Promise.allSettled([client.get(`/runs/${record.id}`), client.get(`/runs/${record.id}/skymap`)]);
       if (!live()) return;
@@ -239,6 +252,11 @@ function fieldCenter() {
 }
 
 function focusField(tight = false) {
+  if (state.record?.kind === "constellation") {
+    const view = outlineCamera(list(state.constellations?.outlines), state.record.id);
+    if (view) sky.setView(view.ra, view.dec, view.span);
+    return;
+  }
   const c = fieldCenter();
   if (c) sky.setView(c.ra, c.dec, Math.max(tight ? .001 : .12, c.radius * 2.5));
   else sky.setView(...ATLAS);
@@ -380,7 +398,7 @@ function canvasLayers() {
   return {
     synthetic: doc.data_origin === "SYNTHETIC",
     planes: referencePlanes,
-    constellations: list(state.constellations?.outlines).map((o) => ({ coords: [...o.ra.map((r, i) => [r, o.dec[i]]), [o.ra[0], o.dec[0]]], label: o.cst })),
+    constellations: list(state.constellations?.outlines).map((o) => ({ coords: [...o.ra.map((r, i) => [r, o.dec[i]]), [o.ra[0], o.dec[0]]], label: o.cst, selected: state.record?.kind === "constellation" && belongsToRegion(o, state.record.id) })).sort((a, b) => Number(a.selected) - Number(b.selected)),
     reference: ref,
     coverage: footprints.filter((o) => o.coords.length),
     detections: [
@@ -397,10 +415,11 @@ function canvasLayers() {
 }
 
 function drawMap() {
+  $("constellation-credit").hidden = !(state.layers.constellations && state.constellations);
   const data = canvasLayers();
   sky.highlight = new Set([...frameIds(), ...list(state.region?.items).map((i) => i.id)]);
   sky.setData(data, state.layers, state.selection?.id);
-  $("focus-field").disabled = !fieldCenter();
+  $("focus-field").disabled = !fieldCenter() && !(state.record?.kind === "constellation" && state.constellations);
   $("layers").innerHTML = layerOptions.map(([id, title, tone]) => {
     const total = Array.isArray(data[id]) ? data[id].length : 0;
     const always = ["survey", "grid", "planes", "inventory", "constellations"].includes(id);
@@ -412,7 +431,9 @@ function drawMap() {
   const banner = origin === "SYNTHETIC" ? "SYNTHETIC · not real observations"
     : state.panelErrors.map ? `Map layer unavailable: ${state.panelErrors.map}`
     : state.coverage?.readiness === "PREPARING" ? "Metadata index for this region is being prepared (no analysis is running)."
-    : state.record && !state.loading && !data.detections.length && !data.coverage.length && sky.view.span < 360 ? "No plotted observations in this selection."
+    : state.record?.kind === "constellation" && state.error ? state.error
+    : state.record?.kind === "constellation" && !state.constellationsError ? (state.loading ? "Loading boundary…" : `${groupName(state.record.id)} · IAU boundary`)
+    : state.record && state.record.kind !== "constellation" && !state.loading && !data.detections.length && !data.coverage.length && sky.view.span < 360 ? "No plotted observations in this selection."
     : state.layers.constellations && state.constellationsError ? `Constellation boundaries unavailable: ${state.constellationsError}`
     : sky.view.span === 360 && state.layers.inventory ? (state.inventoryLoading ? "Loading recorded partition states…" : "Shaded partitions: searched in the metadata index. Indexed ≠ downloaded ≠ analysed; all-sky completeness is not established.") : "";
   $("map-banner").textContent = banner;
@@ -422,15 +443,16 @@ function drawMap() {
 
 // Official IAU boundaries (areas), fetched by the server from CDS VI/49 and cached; no stick figures are drawn.
 async function loadConstellations() {
-  if (state.constellations || state.constellationsLoading) return;
-  state.constellationsLoading = true;
-  try {
-    state.constellations = await client.get("/reference/constellations");
-    state.constellationsError = "";
-    $("constellation-credit").textContent = state.constellations.attribution;
-    $("constellation-credit").hidden = false;
-  } catch (e) { state.constellationsError = describe(e).message; }
-  finally { state.constellationsLoading = false; drawMap(); }
+  if (state.constellations) return;
+  if (!state.boundaryRequest) {
+    state.boundaryRequest = client.get("/reference/constellations").then(data => {
+      state.constellations = data;
+      state.constellationsError = "";
+      $("constellation-credit").textContent = data.attribution;
+    }).catch(e => { state.constellationsError = describe(e).message; })
+      .finally(() => { state.boundaryRequest = null; drawMap(); });
+  }
+  return state.boundaryRequest;
 }
 
 async function loadInventory() {
@@ -684,13 +706,13 @@ function renderHeader() {
   const doc = state.doc;
   const r = state.record;
   const target = doc?.target || state.targets.find((t) => t.target_id === (r?.kind === "target" ? r.id : targetOfVersion(r?.id)));
-  $("title").textContent = target?.name || (doc?.run_id ? `Field run ${doc.run_id}` : r?.kind === "field" ? `Region ${r.field.ra.toFixed(4)}, ${r.field.dec >= 0 ? "+" : ""}${r.field.dec.toFixed(4)}` : "Explore the sky");
-  $("subtitle").textContent = doc?.investigation_id ? `${doc.investigation_id} · ${label(target?.category)}` : doc?.run_id ? "Saved SPHEREx blind field run" :
+  $("title").textContent = r?.kind === "constellation" ? groupName(r.id) : target?.name || (doc?.run_id ? `Field run ${doc.run_id}` : r?.kind === "field" ? `Region ${r.field.ra.toFixed(4)}, ${r.field.dec >= 0 ? "+" : ""}${r.field.dec.toFixed(4)}` : "Explore the sky");
+  $("subtitle").textContent = r?.kind === "constellation" ? "IAU sky region · CDS VI/49" : doc?.investigation_id ? `${doc.investigation_id} · ${label(target?.category)}` : doc?.run_id ? "Saved SPHEREx blind field run" :
     r?.kind === "field" ? "Coverage browsing (metadata only; no analysis)" : "Explore SPHEREx observations and trace findings to their evidence.";
   $("heading-chips").innerHTML = doc ? [badge(doc.data_origin === "REAL" ? "Real data (stored)" : doc.data_origin, doc.data_origin === "SYNTHETIC" ? "warn" : "good"),
     badge(doc.status?.execution ? `Run: ${label(doc.status.execution)}` : ""), badge(doc.status?.test_status ? `Test: ${label(doc.status.test_status)}` : "", "warn"),
     badge(doc.created_at ? `Saved ${doc.created_at.slice(0, 10)}` : "")].join("") : "";
-  $("record-header").innerHTML = `<h2 id="record-title">${h(doc?.investigation_id || doc?.run_id || (r?.kind === "field" ? "Coverage" : "Investigation"))}</h2>`;
+  $("record-header").innerHTML = `<h2 id="record-title">${h(doc?.investigation_id || doc?.run_id || (r?.kind === "field" ? "Coverage" : r?.kind === "constellation" ? "Boundary" : "Investigation"))}</h2>`;
   document.title = `${$("title").textContent} · HEIMDALL`;
 
 }
@@ -702,16 +724,23 @@ function renderInspector() {
   $("trace-back").disabled = !active;
   $("trace-forward").disabled = state.traceIndex + 1 >= state.trace.length;
   $("trace-label").textContent = active ? `${label(active.kind)} · ${active.id}` : "";
+  $("inspector-tabs").hidden = state.record?.kind === "constellation";
   for (const b of $("inspector-tabs").querySelectorAll("[data-tab]")) {
     b.setAttribute("aria-selected", b.dataset.tab === state.tab && !active);
     b.tabIndex = b.dataset.tab === state.tab ? 0 : -1;
   }
-  root.setAttribute("aria-labelledby", `tab-${state.tab}`);
+  root.setAttribute("aria-labelledby", $("inspector-tabs").hidden ? "record-title" : `tab-${state.tab}`);
   root.setAttribute("aria-busy", Boolean(state.loading));
   const hidden = state.selection && !isVisible(state.selection)
     ? `<p class="notice compact">The selected ${h(state.selection.kind)} ${h(state.selection.id)} is hidden by the current filters; it stays selected. <button type="button" class="text-button" data-action="clear-filters">Clear filters</button></p>` : "";
   if (state.loading) root.innerHTML = empty("Loading investigation…");
   else if (state.error) root.innerHTML = empty(state.error, true) + stack([action("Search the sky instead", "region-dialog")]);
+  else if (state.record?.kind === "constellation" && !active) {
+    const outlines = list(state.constellations?.outlines).filter(o => belongsToRegion(o, state.record.id));
+    root.innerHTML = outlines.length ? facts([["Sky region", groupName(state.record.id)], ["Boundary outlines", outlines.length],
+      ["Coordinate frame", state.constellations.frame], ["Boundary catalogue", "CDS VI/49"]])
+      : empty(state.constellationsError || "No outline available for this region.", true);
+  }
   else if (active) {
     root.innerHTML = hidden + (active.kind === "compare" ? (active.data ? (active.data.error ? empty(active.data.error, true) : compareView(active.data)) : empty("Comparing…"))
       : active.kind === "followup" ? (active.data ? (active.data.error ? empty(active.data.error, true) : followupView(active.data)) : empty("Loading follow-up plan…"))
@@ -723,17 +752,20 @@ function renderInspector() {
   }
 }
 
+function groupName(id) { return state.groups.find(g => g.id === id)?.name || id; }
+
 function renderLibrary() {
   for (const b of $("library-tabs").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.library === state.library);
-  const targets = state.library === "targets";
-  const rows = targets ? state.targets : state.runs;
+  const current = state.doc?.target?.target_id || state.record?.id;
+  let entries;
+  if (state.library === "constellations") entries = state.groups.map(g => [g.id, g.name, `${g.id} · IAU sky region`, "constellation"]);
+  else if (state.library === "runs") entries = state.runs.map(r => [r.run_id, r.run_id, `${label(r.data_origin)} · ${r.n_candidates ?? 0} candidates`, "run"]);
+  else entries = state.targets.map(t => [t.target_id, t.name, [t.target_id, t.catalogue_id, t.saved?.data_origin,
+    t.record_error || (t.saved ? label(t.saved.status?.test_status) : t.attempt_available ? "Attempt recorded" : "No saved result")].filter(Boolean).join(" · "), "target"]);
   $("library").setAttribute("aria-busy", "false");
-  const cur = state.record?.kind === "run" ? state.record.id : state.doc?.target?.target_id || (state.record?.kind === "target" ? state.record.id : null);
-  $("library").innerHTML = rows.map((r) => {
-    const id = targets ? r.target_id : r.run_id;
-    const sub = targets ? `${id} · ${r.saved?.status?.test_status ? label(r.saved.status.test_status) : "No saved result"}` : `${label(r.data_origin)} · ${label(r.status?.execution)} · ${r.n_candidates ?? 0} candidates`;
-    return `<button type="button" class="library-item" data-action="${targets ? "target" : "run"}" data-id="${h(id)}" aria-current="${id === cur}"><strong>${h(targets ? r.name : r.run_id)}</strong><small>${h(sub)}</small></button>`;
-  }).join("") || empty(targets ? "No targets." : "No saved field runs.");
+  $("library").innerHTML = entries.filter(row => directoryMatch($("library-filter").value, ...row)).map(([id, name, sub, kind]) =>
+    `<button type="button" class="library-item" data-action="${kind}" data-id="${h(id)}" aria-current="${id === current}"><strong>${h(name)}</strong><small>${h(sub)}</small></button>`
+  ).join("") || empty(entries.length ? "No entries match this filter." : "No entries in this section.");
 }
 
 function renderFilterSummary() {
@@ -1014,7 +1046,8 @@ function omniResults(text) {
   if (id?.kind === "job") out.push({ kind: "job", id: id.id, label: `Track job ${id.id}` });
   const pos = parseCoordinates(text);
   if (!pos.error) out.push({ kind: "position", id: `${pos.ra},${pos.dec}`, label: `Go to RA ${pos.ra.toFixed(5)}, Dec ${pos.dec.toFixed(5)}` });
-  for (const tg of state.targets) if (`${tg.name} ${tg.target_id}`.toLowerCase().includes(t)) out.push({ kind: "target", id: tg.target_id, label: `${tg.name} (${tg.target_id})` });
+  for (const tg of state.targets) if (directoryMatch(t, tg.name, tg.target_id, tg.catalogue_id)) out.push({ kind: "target", id: tg.target_id, label: `${tg.name} (${tg.target_id})` });
+  for (const g of state.groups) if (directoryMatch(t, g.id, g.name)) out.push({ kind: "constellation", id: g.id, label: `${g.name} · IAU constellation` });
   for (const r of state.runs) if (r.run_id.toLowerCase().includes(t)) out.push({ kind: "run", id: r.run_id, label: `Saved field ${r.run_id}` });
   if (!id && pos.error && t.length >= 2) out.push({ kind: "resolve", id: text.trim(), label: `Resolve “${text.trim()}” with CDS Sesame (sends this name to CDS)${state.health?.offline ? " · unavailable offline" : ""}` });
   return out.slice(0, 9);
@@ -1073,6 +1106,7 @@ function runAction(el) {
   const { action: kind, id } = el.dataset;
   const close = () => { if ($("dialog").open) $("dialog").close(); };
   switch (kind) {
+    case "constellation": return openRecord("constellation", id);
     case "target": close(); return openRecord("target", id);
     case "version": close(); return openRecord("version", id);
     case "run": close(); return openRecord("run", id);
@@ -1159,6 +1193,7 @@ function bind() {
     if (next) { e.preventDefault(); setTab(next); $(`tab-${next}`).focus(); }
   });
   $("inspector-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });
+  $("library-filter").addEventListener("input", renderLibrary);
   $("library-tabs").addEventListener("click", (e) => {
     const b = e.target.closest("[data-library]");
     if (!b) return;
@@ -1353,6 +1388,7 @@ async function boot() {
     await refreshHealth();
     const [targets, caps, runs] = await Promise.allSettled([client.get("/targets"), client.get("/capabilities"), client.get("/runs")]);
     state.targets = list(targets.value?.targets);
+    state.groups = list(targets.value?.constellations);
     state.capabilities = caps.value || null;
     state.runs = list(runs.value?.runs);
     if (targets.reason) throw targets.reason;

@@ -162,6 +162,17 @@ try {
     assert(await evaluate('return document.querySelector(".workspace").dataset.panel === "none"'), "Escape did not return to the sky");
     return `${await evaluate(`return document.querySelectorAll(".library-item").length`)} targets`;
   });
+  await check("directory filters all 88 regions and opens both parts of Serpens on the sky", async () => {
+    await click('button[data-panel="objects"]');
+    await click('[data-library="constellations"]');
+    assert(await evaluate('return document.querySelectorAll(".library-item").length === 88'), "missing regions");
+    await evaluate('const e = document.querySelector("#library-filter"); e.value = "serpens"; e.dispatchEvent(new Event("input"));');
+    await click('.library-item[data-id="Ser"]');
+    await waitFor('document.querySelector("#record").textContent.includes("CDS VI/49") && document.querySelector("#field-size").textContent.includes("Zoom")');
+    assert(await evaluate('return location.search.includes("constellation=Ser") && document.querySelector(".workspace").dataset.panel === "none"'), "map or link did not switch");
+    assert((await text("#record")).includes("Boundary outlines2"), "both Serpens outlines should be counted");
+    assert(posts.length === 0, "opening a published boundary must not POST");
+  });
   await check("saved target NASA-02: gated quick answer, headline claim, status separation", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector("#qa-title") && !document.querySelector("#record").textContent.includes("Loading the gated")`);

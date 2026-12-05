@@ -177,3 +177,15 @@ test("time lookup resolves UTC, fractional MJD and simultaneous exposures with e
   assert.ok(findEpoch(epochs, "utc", "garbage").error);
   assert.ok(findEpoch(epochs, "mjd", "").error);
 });
+
+test("constellation geometry frames split outlines across RA zero and respects CDS spelling", async () => {
+  const { directoryMatch, outlineCamera } = await import("../heimdall/web/directory.js");
+  const outlines = [{ cst: "Ser1", ra: [359, 358], dec: [0, 1] }, { cst: "Ser2", ra: [1, 2], dec: [0, 1] }];
+  const camera = outlineCamera(outlines, "Ser");
+  assert.ok(Math.min(camera.ra, 360 - camera.ra) < 0.01);
+  assert.ok(camera.span >= 4 && camera.span < 8);
+  assert.equal(outlineCamera(outlines, "Ori"), null);
+  assert.ok(outlineCamera([{ cst: "Cra", ra: [11], dec: [-40] }], "CrA"));
+  assert.ok(directoryMatch("bootes", "Boötes"));
+  assert.deepEqual(parse(serialize({ record: { kind: "constellation", id: "CrA" } })).record, { kind: "constellation", id: "CrA" });
+});

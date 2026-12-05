@@ -556,7 +556,9 @@ class IntegratedTargetTests(unittest.TestCase):
         saved = json.loads(Path(self.result["saved_to"]).read_text())
         self.assertEqual(saved["investigation_id"], self.result["investigation_id"])
         listed = self.engine.targets()
-        self.assertEqual(len(listed), 5)
+        self.assertEqual({t["target_id"] for t in listed}, {*NASA_TARGETS, self.result["target"]["target_id"]})
+        saved_target = next(t for t in listed if t["target_id"] == self.result["target"]["target_id"])
+        self.assertEqual(saved_target["saved"]["investigation_id"], self.result["investigation_id"])
 
     def test_frontend_contract_keys_are_present(self):
         r = self.result
@@ -642,6 +644,24 @@ class LegacyCompatibilityTests(unittest.TestCase):
 
 
 class UnresolvedTargetTests(unittest.TestCase):
+    def test_directory_keeps_attempts_and_isolates_damaged_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "targets"
+            tid = "COORD-10.000+20.000"
+            location = root / tid
+            location.mkdir(parents=True)
+            (location / "latest.json").write_text("{")
+            (location / "latest_attempt.json").write_text(json.dumps({
+                "target": {"target_id": tid, "name": "Test field"}, "reference": None}))
+            engine = Engine(settings=load_settings(environ={"HEIMDALL_STATE_DIR": tmp}))
+            rows = engine.targets()
+            row = next(r for r in rows if r["target_id"] == tid)
+            self.assertEqual(row["name"], "Test field")
+            self.assertTrue(row["attempt_available"])
+            self.assertTrue(row["record_error"])
+            self.assertIsNone(row["saved"])
+            self.assertEqual(len(rows), len(NASA_TARGETS) + 1)
+
     def test_unresolved_named_target_is_blocked_and_makes_no_measurement(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)

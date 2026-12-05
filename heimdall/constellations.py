@@ -34,6 +34,14 @@ STEP_DEG = 0.5
 _lock = threading.Lock()
 
 
+def names() -> list[dict]:
+    """Official names shipped in the installed Astropy catalogue; available offline."""
+    from importlib.resources import files
+    lines = files("astropy.coordinates").joinpath("data", "constellation_names.dat").read_text(encoding="utf-8").splitlines()
+    pairs = [line.strip().split(maxsplit=1) for line in lines if line.strip() and not line.startswith("#")]
+    return [{"id": code, "name": name} for code, name in sorted(pairs, key=lambda pair: pair[1])]
+
+
 class BoundaryError(Exception):
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)

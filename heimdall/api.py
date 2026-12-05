@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -198,14 +199,43 @@ class Engine:
     # -- named and coordinate-addressable targets ---------------------------------------
 
     def targets(self) -> list[dict]:
-        """The registered NASA test targets and any saved target investigation for each."""
+        """Registered targets and locally recorded coordinate investigations, including attempts."""
         from .targets.registry import NASA_TARGETS
+        root = Path(self.settings.state_dir) / "targets"
+        coordinate_ids = sorted(p.name for p in root.glob("COORD-*") if p.is_dir() and not p.is_symlink()
+                                and re.fullmatch(r"COORD-[0-9.]+[+-][0-9.]+", p.name))
         out = []
-        for tid, spec in NASA_TARGETS.items():
-            saved = self.target_result(tid, missing_ok=True)
-            out.append({"target_id": tid, "name": spec.name, "category": spec.category, "description": spec.description,
-                        "saved": None if saved is None else {"investigation_id": saved["investigation_id"], "status": saved["status"],
-                                                             "created_at": saved["created_at"]}})
+        for tid in [*NASA_TARGETS, *coordinate_ids]:
+            spec = NASA_TARGETS.get(tid)
+            entry = spec.to_dict() if spec else {}
+            record = {}
+            saved = None
+            error = None
+            for filename in ("latest.json", "latest_attempt.json"):
+                path = root / tid / filename
+                if not path.is_file() or root.resolve() not in path.resolve().parents:
+                    continue
+                try:
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                    target = record.get("target", {}) if isinstance(record, dict) else None
+                    if not isinstance(target, dict) or target.get("target_id", tid) != tid:
+                        raise ValueError("target identity mismatch")
+                    if filename == "latest.json":
+                        saved = {k: record.get(k) for k in ("investigation_id", "created_at", "data_origin")}
+                        saved["status"] = record.get("status") or {}
+                    break
+                except (OSError, ValueError, AttributeError):
+                    record = {}
+                    error = "Saved record unreadable"
+            if not (spec or record or error):
+                continue
+            entry = entry or record.get("target") or {}
+            reference = record.get("reference") if isinstance(record.get("reference"), dict) else {}
+            out.append({"target_id": tid, "name": entry.get("name") or tid, "category": entry.get("category"),
+                        "description": entry.get("description"), "saved": saved, "record_error": error,
+                        "attempt_available": bool(record and not saved), "catalogue_id": reference.get("source_id"),
+                        "seed": {"ra_deg": entry.get("seed_ra_deg"), "dec_deg": entry.get("seed_dec_deg"),
+                                 "epoch_jyear": entry.get("seed_epoch_jyear")}})
         return out
 
     def target_result(self, target_id: str, missing_ok: bool = False) -> dict | None:

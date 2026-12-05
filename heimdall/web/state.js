@@ -9,6 +9,7 @@
 
 export const PATTERNS = {
   target: /^(NASA-0[1-5]|COORD-[0-9.]+[+-][0-9.]+)$/,
+  constellation: /^[A-Z][A-Za-z]{2}$/,
   version: /^tinv:[A-Za-z0-9.+-]+:[0-9a-f]{8}$/,
   run: /^R\d{8}T\d{6}-[0-9a-f]{8}$/,
   manifest: /^man:[0-9a-f]{8,64}$/,
@@ -65,7 +66,7 @@ function validPosition(ra, dec) {
 export function serialize(view) {
   const p = new URLSearchParams();
   const r = view.record;
-  if (r?.kind === "version" || r?.kind === "run" || r?.kind === "target") p.set(r.kind, r.id);
+  if (r?.kind === "version" || r?.kind === "run" || r?.kind === "target" || r?.kind === "constellation") p.set(r.kind, r.id);
   else if (r?.kind === "field" && r.field) p.set("field", [r.field.ra, r.field.dec, r.field.radius].map((x) => round(x, 6)).join(","));
   if (view.camera) {
     p.set("ra", round(view.camera.ra, 6));
@@ -98,7 +99,7 @@ export function parse(search) {
   const p = new URLSearchParams(search || "");
   const out = { problems: [], filters: {}, layers: null };
   const bad = (what, value) => out.problems.push(`${what} "${String(value).slice(0, 80)}" is not valid and was ignored.`);
-  for (const kind of ["version", "run", "target"]) {
+  for (const kind of ["version", "run", "target", "constellation"]) {
     if (!p.has(kind)) continue;
     const id = p.get(kind);
     if (PATTERNS[kind].test(id)) { out.record = { kind, id }; break; }
