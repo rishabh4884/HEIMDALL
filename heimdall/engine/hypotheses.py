@@ -12,13 +12,14 @@ established). Missing or incomplete evidence is never turned into a contradictio
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from typing import Callable
 
 from .evidence import STAR_MAX_PARALLAX_ARCSEC, EvidenceItem
 from .reasoning import check_language
 
-HYPOTHESIS_CATALOGUE_VERSION = "hypotheses-1.0.0-provisional"
+HYPOTHESIS_CATALOGUE_VERSION = "hypotheses-1.0.1-provisional"
 SUPPORTS, CONTRADICTS, NEUTRAL, NA = "SUPPORTS", "CONTRADICTS", "NEUTRAL", "NOT_ASSESSABLE"
 FLUX_PATTERNS = ("FLUX_CHANGE", "SINGLE_EPOCH")
 MOTION_PATTERNS = ("POSITION_CHANGE", "LINKED_MOTION")
@@ -101,11 +102,27 @@ def _na(reason: str, missing: str | None = None) -> PredResult:
     return PredResult(NA, [], reason, missing)
 
 
-def _star_significant(v: dict) -> bool:
-    pm, pe, plx, pxe = v.get("pm_mas_yr") or [None, None], v.get("pm_error_mas_yr") or [None, None], v.get("parallax_mas"), v.get("parallax_error_mas")
-    big_pm = all(x is not None for x in (*pm, *pe)) and pe[0] and pe[1] and ((pm[0] / pe[0]) ** 2 + (pm[1] / pe[1]) ** 2) ** 0.5 >= 3.0
-    big_plx = plx is not None and pxe and plx / pxe >= 3.0
-    return bool(big_pm or big_plx)
+def _measured(value, error) -> bool:
+    return value is not None and math.isfinite(value) and error is not None and math.isfinite(error) and error > 0
+
+
+def _star_significant(v: dict) -> bool | None:
+    pm, pe = v.get("pm_mas_yr") or [], v.get("pm_error_mas_yr") or []
+    plx, pxe = v.get("parallax_mas"), v.get("parallax_error_mas")
+    tests = []
+    if len(pm) == len(pe) == 2 and all(_measured(x, e) for x, e in zip(pm, pe)):
+        tests.append(math.hypot(pm[0] / pe[0], pm[1] / pe[1]) >= 3.0)
+    if _measured(plx, pxe):
+        tests.append(plx / pxe >= 3.0)
+    return any(tests) if tests else None
+
+
+def _parallax_problem(px: EvidenceItem) -> str | None:
+    if not px.admissible:
+        return "; ".join(px.admissibility_reasons) or px.not_assessable_reason or "parallax failed its evidence checks"
+    if not _measured(px.value.get("parallax_arcsec"), (px.uncertainty or {}).get("parallax_sigma_arcsec")):
+        return "parallax needs a finite measurement and a positive finite uncertainty"
+    return None
 
 
 def p_jpl_identification(ctx: Ctx) -> PredResult:
@@ -176,29 +193,38 @@ def p_stellar_astrometry(ctx: Ctx) -> PredResult:
     px = ctx.ev("PARALLAX")
     if px is None:
         return _na(ctx.analysis_reason("parallax") if ctx.source else "no parallax measurement", "parallax fit with >= 3 positions in >= 2 epochs")
-    v, sg = px.value["parallax_arcsec"], (px.uncertainty or {}).get("parallax_sigma_arcsec") or 0.0
+    problem = _parallax_problem(px)
+    if problem:
+        return PredResult(NA, [px.evidence_id], problem, "usable parallax and uncertainty")
+    v, sg = px.value["parallax_arcsec"], px.uncertainty["parallax_sigma_arcsec"]
     if v - 3 * sg > STAR_MAX_PARALLAX_ARCSEC:
         return PredResult(CONTRADICTS, [px.evidence_id], "parallax exceeds 1 arcsec at 3 sigma: larger than any star's")
     return PredResult(NEUTRAL, [px.evidence_id], "parallax does not exclude a star")
 
 
 def p_extragalactic_astrometry(ctx: Ctx) -> PredResult:
-    ids, seen = [], False
+    ids, blocked = [], []
     px = ctx.ev("PARALLAX")
-    if px is not None:
-        seen = True
-        v, sg = px.value["parallax_arcsec"], (px.uncertainty or {}).get("parallax_sigma_arcsec") or 0.0
-        if sg > 0 and v / sg >= 3.0 and v > 0:
+    problem = _parallax_problem(px) if px else None
+    if problem:
+        blocked.append((px.evidence_id, problem))
+    elif px is not None:
+        v, sg = px.value["parallax_arcsec"], px.uncertainty["parallax_sigma_arcsec"]
+        if v / sg >= 3.0:
             return PredResult(CONTRADICTS, [px.evidence_id], f"significant parallax ({v:.2f} arcsec): not extragalactic")
         ids.append(px.evidence_id)
     star = ctx.ev("CATALOGUE_STAR")
     if star is not None and star.admissible and star.value["status"] == "MATCH":
-        seen = True
-        if _star_significant(star.value):
+        significant = _star_significant(star.value)
+        if significant:
             return PredResult(CONTRADICTS, [star.evidence_id], "the Gaia counterpart has a significant proper motion or parallax")
-        ids.append(star.evidence_id)
-    if not seen:
-        return _na("neither a parallax nor a Gaia astrometric measurement is available", "parallax fit or Gaia match")
+        if significant is None:
+            blocked.append((star.evidence_id, "Gaia astrometry lacks a usable measurement and uncertainty"))
+        else:
+            ids.append(star.evidence_id)
+    if not ids:
+        reason = "; ".join(msg for _, msg in blocked) or "neither a parallax nor a Gaia astrometric measurement is available"
+        return PredResult(NA, [eid for eid, _ in blocked], reason, "parallax fit or Gaia astrometry with uncertainties")
     return PredResult(NEUTRAL, ids, "no significant parallax or proper motion measured; this does not identify the source as extragalactic")
 
 
@@ -333,6 +359,13 @@ CATALOGUE_BY_ID = {h.hyp_id: h for h in CATALOGUE}
 # ---------------------------------------------------------------- evaluation ----------
 
 def _row(spec_id, p: Prediction, r: PredResult, ctx: Ctx) -> dict:
+    if r.result in (SUPPORTS, CONTRADICTS):
+        rejected = [item for items in ctx.evidence.values() for item in items
+                    if item.evidence_id in r.evidence_ids and not item.admissible]
+        if rejected:
+            reasons = [f"{item.evidence_id}: {'; '.join(item.admissibility_reasons) or item.not_assessable_reason or 'failed evidence checks'}"
+                       for item in rejected]
+            r = PredResult(NA, r.evidence_ids, "; ".join(reasons), "eligible measurement")
     groups = sorted({ctx.group_of[e] for e in r.evidence_ids if e in ctx.group_of})
     return {"prediction_id": p.pred_id, "description": p.description, "result": r.result, "required": p.required, "decisive": p.decisive,
             "discriminates_against": list(p.discriminates_against), "evidence_ids": r.evidence_ids, "group_ids": groups, "reason": r.reason,
@@ -341,11 +374,11 @@ def _row(spec_id, p: Prediction, r: PredResult, ctx: Ctx) -> dict:
 
 def apply_status_rules(rows: list[dict], *, max_status: str, gate_open: bool, gate_reasons: list[str], gated: bool) -> tuple[str, str]:
     """(status, rule) from prediction rows. Conservative: absence of evidence is never a contradiction."""
+    if gated and not gate_open:
+        return "NOT_ASSESSABLE", "the triggering pattern is not established: " + "; ".join(gate_reasons)
     contra_decisive = [r for r in rows if r["result"] == CONTRADICTS and r["decisive"]]
     if contra_decisive:
         return "CONTRADICTED", f"decisive prediction contradicted: {contra_decisive[0]['prediction_id']}"
-    if gated and not gate_open:
-        return "NOT_ASSESSABLE", "the triggering pattern is not established: " + "; ".join(gate_reasons)
     required_na = [r for r in rows if r["required"] and r["result"] == NA]
     contra = [r for r in rows if r["result"] == CONTRADICTS]
     supp = [r for r in rows if r["result"] == SUPPORTS]

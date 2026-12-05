@@ -22,7 +22,7 @@ from .hypotheses import (CATALOGUE, HYPOTHESIS_CATALOGUE_VERSION, INSTRUMENTAL_I
 from .planetx import PLANETX_RULES_VERSION
 from .reasoning import REASONING_RULES_VERSION
 
-INVESTIGATION_RULES_VERSION = "investigation-1.0.0-provisional"
+INVESTIGATION_RULES_VERSION = "investigation-1.0.1-provisional"
 INVESTIGATIONS_SCHEMA = "heimdall.investigations/1.0"
 PATTERN_OF = {("VARIABILITY", "SOURCE"): "FLUX_CHANGE", ("TRANSIENT", "SOURCE"): "SINGLE_EPOCH", ("MOTION", "SOURCE"): "POSITION_CHANGE",
               ("MOTION", "TRACK"): "LINKED_MOTION"}

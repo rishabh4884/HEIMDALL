@@ -158,6 +158,38 @@ class HypothesisRules(unittest.TestCase):  # SYNTHETIC
         inv = build_one([candidate("VARIABILITY")], [source(with_variability=True)])
         self.assertEqual(hyp(inv, "EXTRAGALACTIC_VARIABLE")["status"], "CONTRADICTED")
 
+    def test_rejected_parallax_cannot_disprove_either_identity(self):
+        s = source(with_variability=True)
+        s["parallax"].update(parallax_arcsec=6.0, parallax_sigma_arcsec=.1)
+        rejected = candidate("MOTION", validity="MISCALIBRATED")
+        rejected["quality_grade"] = "D"
+        flux = candidate("VARIABILITY")
+        inv = build_one([rejected, flux], [s])
+        for hid in ("STELLAR_VARIABILITY", "EXTRAGALACTIC_VARIABLE"):
+            h = hyp(inv, hid)
+            row = next(r for r in h["predictions"] if r["prediction_id"].startswith("astrometry_allows"))
+            self.assertEqual(row["result"], "NOT_ASSESSABLE")
+            self.assertIn("MISCALIBRATED", row["reason"])
+            self.assertIn("PARALLAX", row["evidence_ids"][0])
+            self.assertNotEqual(h["status"], "CONTRADICTED")
+
+        flux["context"] = {"catalogue": {"status": "MATCH", "gaia_source_id": "g", "parallax_mas": 30, "parallax_error_mas": 2}}
+        h = hyp(build_one([rejected, flux], [s]), "EXTRAGALACTIC_VARIABLE")
+        self.assertEqual(h["status"], "CONTRADICTED")
+        row = next(r for r in h["predictions"] if r["result"] == "CONTRADICTS")
+        self.assertTrue(all("CATALOGUE_STAR" in eid for eid in row["evidence_ids"]))
+
+    def test_parallax_without_a_resolved_error_is_not_decisive(self):
+        for error in (None, 0, -1, float("nan")):
+            with self.subTest(error=error):
+                s = source(with_variability=True)
+                s["parallax"].update(parallax_arcsec=6.0, parallax_sigma_arcsec=error)
+                inv = build_one([candidate("VARIABILITY")], [s])
+                for hid in ("STELLAR_VARIABILITY", "EXTRAGALACTIC_VARIABLE"):
+                    row = next(r for r in hyp(inv, hid)["predictions"] if r["prediction_id"].startswith("astrometry_allows"))
+                    self.assertEqual(row["result"], "NOT_ASSESSABLE")
+                    self.assertIn("uncertainty", row["reason"])
+
 
 class PlanetXRestrictions(unittest.TestCase):  # SYNTHETIC
     PX = {"applicable": True, "status": "CONSISTENT_REQUIRES_CONFIRMATION", "scenario": "s", "hypothesis": "A distant body would move slowly.",
