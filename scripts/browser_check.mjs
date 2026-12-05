@@ -146,12 +146,20 @@ try {
     } finally { worker?.kill("SIGTERM"); }
     throw new Error("__job_flow_done__");
   }
-  await check("fresh start shows all sky, library and no analysis POST", async () => {
+  await check("full-viewport sky and collapsible object library without an analysis POST", async () => {
     await go("/");
     await waitFor(`document.querySelectorAll(".library-item").length >= 5`);
     assert((await text("#field-size")).includes("Full sky"), "not all-sky");
     assert(posts.length === 0, `unexpected POST ${posts}`);
+    const fullMap = () => evaluate(`const r = document.querySelector("#sky").getBoundingClientRect();
+      return r.x === 0 && r.y === 0 && r.width === innerWidth && r.height === innerHeight && document.documentElement.scrollHeight === innerHeight`);
+    assert(await fullMap(), "the sky must occupy the viewport");
     await shot("01-fresh");
+    await click('button[data-panel="objects"]');
+    assert(await evaluate('return document.querySelector(".library-item").checkVisibility()'), "object list did not open");
+    assert(await fullMap(), "opening the object list resized the sky");
+    await press("Escape");
+    assert(await evaluate('return document.querySelector(".workspace").dataset.panel === "none"'), "Escape did not return to the sky");
     return `${await evaluate(`return document.querySelectorAll(".library-item").length`)} targets`;
   });
   await check("saved target NASA-02: gated quick answer, headline claim, status separation", async () => {
@@ -165,7 +173,7 @@ try {
     return qa.slice(0, 110).replace(/\s+/g, " ");
   });
   await check("map ↔ chart ↔ inspector share one observation identity", async () => {
-    await click('[data-panel="charts"]');
+    await click('button[data-panel="charts"]');
     await waitFor(`document.querySelector("#chart .chart-point.observed")`);
     const id = await evaluate(`const g = document.querySelector("#chart .chart-point.observed"); g.dispatchEvent(new MouseEvent("click", {bubbles: true})); return g.dataset.id;`);
     await waitFor(`location.search.includes("sel=observation")`);
@@ -185,6 +193,7 @@ try {
     return "ok";
   });
   await check("wavelength strip: 102 planes, blank dichroic 51/52, keyboard stepping, measurement marks", async () => {
+    await click('[data-tray="wavelength-instrument"]');
     await waitFor(`document.querySelectorAll("#band-strip .plane").length === 102`);
     const blank = await evaluate(`return [...document.querySelectorAll('#band-strip .plane[data-blank="true"]')].map(e => e.dataset.plane).join(",")`);
     assert(blank === "51,52", `blank planes ${blank}`);
@@ -207,6 +216,7 @@ try {
     return "ok";
   });
   await check("time ribbon: real epochs, elapsed vs equal spacing, keyboard and playback", async () => {
+    await click('[data-tray="time-instrument"]');
     await waitFor(`!document.querySelector("#ribbon").hidden`);
     const n = await evaluate(`return document.querySelectorAll("#ribbon-track .epoch").length`);
     const el = await evaluate(`return [...document.querySelectorAll("#ribbon-track .epoch")].map(e => e.style.left).join("|")`);
@@ -248,7 +258,7 @@ try {
     return summary;
   });
   await check("twin views align real cached products; difference gated by comparability", async () => {
-    await click('[data-panel="twin"]');
+    await click('button[data-panel="twin"]');
     await waitFor(`document.querySelector(".twin-status") || document.querySelector("#twin .empty.error")`, 20000);
     const status = await text(".twin-status");
     const diffDisabled = await evaluate(`return document.querySelector('[data-twin="difference"]').disabled`);
@@ -413,7 +423,7 @@ try {
   await check("accessibility: every control has an accessible name; text contrast ≥ 4.5:1", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector(".status-grid")`);
-    for (const panel of ["investigations", "charts", "twin", "layers"]) { await click(`[data-panel="${panel}"]`); await sleep(400); }
+    for (const panel of ["investigations", "charts", "twin", "layers"]) { await click(`button[data-panel="${panel}"]`); await sleep(400); }
     const res = await evaluate(`
       const named = (el) => (el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") || el.textContent.trim() || el.title || (el.id && document.querySelector('label[for="' + el.id + '"]')) || el.closest("label") || el.placeholder);
       const visible = (el) => el.offsetParent !== null || el.getClientRects().length;
@@ -488,6 +498,7 @@ try {
     assert(await evaluate(`return document.activeElement.matches(":focus-visible")`), "skip link focus not visible");
     await press("Enter");
     assert((await focused()) === "inspector", `skip link should move focus to the inspector, got ${await focused()}`);
+    await click("#service-menu summary");
     await evaluate(`document.querySelector("#show-jobs").focus(); return true`);
     await press("Enter");
     await waitFor(`document.querySelector("#dialog").open`);
@@ -500,9 +511,11 @@ try {
     assert((await focused()) === "tab-evidence", `ArrowRight should move to the Evidence tab, got ${await focused()}`);
     await press("End");
     assert((await focused()) === "tab-history", "End should reach the History tab");
+    await click('[data-tray="wavelength-instrument"]');
     await evaluate(`document.querySelector("#band-strip").focus(); return true`);
     await press("Home"); await press("ArrowRight"); await press("ArrowRight");
     assert((await text("#wavelength-label")).includes("Plane 3/102"), `strip arrows: ${await text("#wavelength-label")}`);
+    await click('[data-tray="time-instrument"]');
     await evaluate(`document.querySelector("#ribbon-track").focus(); return true`);
     await press("Home"); await press("ArrowRight");
     assert((await evaluate(`return document.querySelector("#ribbon-track").getAttribute("aria-valuenow")`)) === "2", "ribbon ArrowRight");
@@ -518,11 +531,15 @@ try {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector(".status-grid")`);
     await send("Accessibility.enable");
+    await click('[data-tray="wavelength-instrument"]');
     const { nodes } = await send("Accessibility.getFullAXTree");
+    await click('[data-tray="time-instrument"]');
+    const timeTree = await send("Accessibility.getFullAXTree");
+    assert(timeTree.nodes.some(n => n.role?.value === "slider" && n.name?.value === "Observation epoch"), "time instrument has no accessible epoch slider");
     const role = (n) => n.role?.value, name = (n) => n.name?.value || "";
     const has = (r, re) => nodes.some((n) => role(n) === r && (!re || re.test(name(n))));
     const need = [["banner"], ["main"], ["search"], ["navigation", /Workbench panels/], ["tablist", /Investigation views/], ["tab", /Quick answer/], ["tab", /History/],
-      ["listbox", /wavelength planes/i], ["option", /Plane 51.*blank/i], ["slider", /Observation epoch/], ["application", /sky map/i], ["combobox", /Search targets/i], ["status"]];
+      ["listbox", /wavelength planes/i], ["option", /Plane 51.*blank/i], ["application", /sky map/i], ["combobox", /Search targets/i], ["status"]];
     const missing = need.filter(([r, re]) => !has(r, re)).map(([r, re]) => `${r}${re ? ` ${re}` : ""}`);
     const tabs = nodes.filter((n) => role(n) === "tab");
     const selected = tabs.filter((n) => n.properties?.some((p) => p.name === "selected" && p.value.value === true)).map(name);
@@ -539,7 +556,7 @@ try {
     if (await evaluate(`return !document.querySelector("#constellation-credit").hidden`)) {
       const credit = await text("#constellation-credit");
       assert(credit.includes("Davenhall & Leggett") && credit.includes("VI/49"), credit);
-      await click('[data-panel="layers"]');
+      await click('button[data-panel="layers"]');
       const n = await evaluate(`return Number(document.querySelector('input[data-layer="constellations"]').closest("label").textContent.match(/\\((\\d+)\\)/)?.[1] || 0)`);
       await evaluate(`document.querySelector(".map-panel").scrollIntoView(); return true`);
       await shot("07-constellations");

@@ -112,6 +112,7 @@ const sameRecord = (a, b) => (a?.kind || null) === (b?.kind || null) && (a?.id |
 // ---------------------------------------------------------------- records
 async function loadRecord(record, { camera = null, fromHistory = false, push = false } = {}) {
   const gen = ++state.gen;
+  openPanel(record ? "investigations" : "none");
   stopPlayback();
   Object.assign(state, { record, doc: null, claims: null, patterns: null, versions: null, attempt: null, map: null, coverage: null, panelErrors: {},
     region: null, notes: null, trace: [], traceIndex: -1, frame: fromHistory ? state.frame : null, loading: Boolean(record), error: "", rowLimit: 400 });
@@ -394,7 +395,7 @@ function drawMap() {
     const total = Array.isArray(data[id]) ? data[id].length : 0;
     const always = ["survey", "grid", "planes", "inventory", "constellations"].includes(id);
     return `<label class="layer" data-tone="${tone}"><i aria-hidden="true"></i><span>${title}${always ? "" : ` <small>(${total})</small>`}</span><input data-layer="${id}" type="checkbox" ${state.layers[id] ? "checked" : ""} ${!total && !always ? "disabled" : ""}></label>`;
-  }).join("") + `<p class="compact">Positions: measured (gold), sources (blue), candidates (pink diamonds), linkages (teal). Lines are measured-position links, never orbits. No distance, morphology or Planet X location is drawn.</p>`;
+  }).join("") + `<p class="compact">Positions: measured (violet), sources (blue), candidates (pink diamonds), linkages (blue). Lines are measured-position links, never orbits. No distance, morphology or Planet X location is drawn.</p>`;
   $("map-legend").innerHTML = layerOptions.filter(([id]) => state.layers[id] && !["survey", "grid"].includes(id) && (Array.isArray(data[id]) ? data[id].length : 0))
     .map(([id, title, tone]) => `<span data-tone="${tone || id}"><i></i>${h(title.split(" (")[0])}</span>`).join("");
   const origin = state.doc?.data_origin;
@@ -532,8 +533,8 @@ function renderStrip() {
   $("separate").setAttribute("aria-pressed", state.separated);
   $("separate").textContent = state.separated ? "Merge" : "Separate";
   $("separate-note").textContent = state.separated
-    ? "Separated: the six detectors image the sky simultaneously, each through its own linear variable filter (17 channels). Illustrative arrangement only: sky positions and identities are unchanged; gold ticks are this record's measurements at their calibrated wavelengths."
-    : `Merged: one wavelength-ordered axis of 102 survey planes. Merging is display ordering only: it does not coadd images or improve signal-to-noise.${marks.length ? ` Gold ticks: ${marks.length} measurement(s) of this record at calibrated wavelengths (a survey plane is not a measurement).` : ""}`;
+    ? "Separated: the six detectors image the sky simultaneously, each through its own linear variable filter (17 channels). Illustrative arrangement only: sky positions and identities are unchanged; violet ticks are this record's measurements at their calibrated wavelengths."
+    : `Merged: one wavelength-ordered axis of 102 survey planes. Merging is display ordering only: it does not coadd images or improve signal-to-noise.${marks.length ? ` Violet ticks: ${marks.length} measurement(s) of this record at calibrated wavelengths (a survey plane is not a measurement).` : ""}`;
 }
 
 function toggleSeparate() {
@@ -558,6 +559,7 @@ function setPlane(value, { silent = false } = {}) {
   const p = planeInfo(state.plane, state.wavelengths);
   $("plane-prev").disabled = state.plane === 1;
   $("plane-next").disabled = state.plane === 102;
+  $("plane-readout").textContent = p.wavelength ? `${p.wavelength.toFixed(3)} µm` : `Plane ${p.plane}`;
   $("wavelength-label").textContent = `Plane ${state.plane}/102 · D${p.detector} ch ${p.channel}${p.wavelength ? ` · ${p.wavelength.toFixed(3)} µm nominal` : ""}${p.blank ? " · blank (dichroic)" : ""}`;
   sky.survey.settings(state.plane - 1, state.layers.survey, Number($("image-brightness").value));
   for (const el of $("band-strip").querySelectorAll(".plane")) el.setAttribute("aria-selected", Number(el.dataset.plane) === state.plane);
@@ -585,6 +587,9 @@ function epochs() {
 function renderRibbon() {
   const eps = epochs();
   $("ribbon").hidden = !eps.length;
+  $("time-empty").hidden = Boolean(eps.length);
+  $("time-readout").textContent = state.frame && eps.some(e => e.id === state.frame)
+    ? formatEpoch(eps.find(e => e.id === state.frame).mjd).split(" · ")[0] : "All visits";
   if (!eps.length) return;
   const pos = positions(eps, state.spacing);
   const i = eps.findIndex((e) => e.id === state.frame);
@@ -669,28 +674,7 @@ function renderHeader() {
     badge(doc.created_at ? `Saved ${doc.created_at.slice(0, 10)}` : "")].join("") : "";
   $("record-header").innerHTML = `<h2 id="record-title">${h(doc?.investigation_id || doc?.run_id || (r?.kind === "field" ? "Coverage" : "Investigation"))}</h2>`;
   document.title = `${$("title").textContent} · HEIMDALL`;
-  $("judge").hidden = Boolean(r);
-}
 
-// One obvious path from the landing page to the stored NASA-02 result and its evidence journey.
-async function openJudge() {
-  await openRecord("target", "NASA-02");
-  // The landing experience is intentionally an all-sky view. Opening the
-  // demonstration should retain that context rather than dropping visitors
-  // into the target's very tight science-field zoom.
-  showAllSky();
-  setTab("answer");
-  $("inspector").scrollIntoView({ block: "start", behavior: "smooth" });
-  $("inspector").focus({ preventScroll: true });
-}
-
-async function loadJudgeFacts() {
-  const [doc, claims] = await Promise.all([client.get("/targets/NASA-02"), client.get("/targets/NASA-02/claims")]);
-  const head = list(claims?.claims).find((c) => c.claim_id === claims?.headline_claim);
-  const cov = doc?.coverage || {};
-  if (doc?.data_origin !== "REAL" || !finite(cov.n_measured)) return;
-  const verdict = head?.claim_type === "CONSISTENT_WITH" ? `apparent motion agrees with ${doc.reference?.catalogue?.split(" ")[0] || "the catalogue"}` : label(head?.claim_type || "");
-  $("judge-facts").textContent = ["Real SPHEREx data", `${cov.n_measured} observations`, `${cov.n_epochs} epochs`, verdict].filter(Boolean).join(" · ");
 }
 
 function renderInspector() {
@@ -795,6 +779,20 @@ function openPanel(panel) {
   for (const b of document.querySelectorAll(".map-tools [data-panel]")) b.setAttribute("aria-expanded", b.dataset.panel === panel);
   twin.show(panel === "twin");
   if (panel === "charts") renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r));
+}
+
+function openTray(id) {
+  for (const button of document.querySelectorAll("[data-tray]")) {
+    const active = button.dataset.tray === id;
+    button.setAttribute("aria-expanded", String(active));
+    $(button.dataset.tray).hidden = !active;
+  }
+}
+
+function closePanel() {
+  const active = document.querySelector(".map-tools [aria-expanded=true]");
+  openPanel("none");
+  (active || $("sky")).focus({ preventScroll: true });
 }
 
 function setPointerMode(mode) {
@@ -913,8 +911,8 @@ async function showSystem() {
 
 const TOUR = [
   { title: "1 · Explore", text: "The full-width sky is the genuine SPHEREx DR1 display mosaic in a Galactic Hammer projection. Drag, scroll or use the keyboard to move; the compass shows true north and east once zoomed.", run: () => { openRecord(null); showAllSky(); } },
-  { title: "2 · Discover: a known moving object", text: "Epsilon Indi B (NASA-02). Its saved investigation loads from verified local data; nothing is re-run. Gold marks are measured centroids; the dashed teal path links them in time order (not an orbit).", run: () => openRecord("target", "NASA-02") },
-  { title: "3 · Wavelength and time", text: "Step through the 102 wavelength planes, or press Separate to see the six simultaneous detector lanes. The ribbon below the map plays only the real epochs, in elapsed time or equal steps.", run: () => { $("band-strip").scrollIntoView({ block: "nearest" }); } },
+  { title: "2 · Discover: a known moving object", text: "Epsilon Indi B (NASA-02). Its saved investigation loads from verified local data; nothing is re-run. Violet marks are measured centroids; the dashed blue path links them in time order (not an orbit).", run: () => openRecord("target", "NASA-02") },
+  { title: "3 · Wavelength and time", text: "Step through the 102 wavelength planes, or press Separate to see the six simultaneous detector lanes. The Time instrument plays the recorded epochs, in elapsed time or equal steps.", run: () => { openTray("wavelength-instrument"); } },
   { title: "4 · Investigate", text: "The quick answer is the backend's gated headline claim. Evidence and Deeper dive show the measurements, competing hypotheses side by side, and what is not established.", run: () => { openPanel("investigations"); setTab("answer"); } },
   { title: "5 · Understand: a limited result", text: "Barnard's Star (NASA-01) is limited by data: too few usable epochs. That is a complete scientific outcome, shown with its evidence, not a failure or a non-detection.", run: () => openRecord("target", "NASA-01") },
   { title: "6 · Compare images", text: "Compare images aligns two exact cached products on one north-up grid. Difference mode is offered only when the server marks the pair comparable (same detector, wavelength within tolerance).", run: () => { openRecord("target", "NASA-02").then(() => openPanel("twin")); } },
@@ -1060,10 +1058,10 @@ function runAction(el) {
     case "version": close(); return openRecord("version", id);
     case "run": close(); return openRecord("run", id);
     case "tab": return setTab(id);
-    case "judge": close(); return openJudge();
+    case "judge": close(); return openRecord("target", "NASA-02");
     case "chart": state.chart = id; openPanel("charts"); return renderVisuals();
     case "axis": state.axis = Number(id); return renderVisuals();
-    case "fit-evidence": focusField(true); return $("map-heading").scrollIntoView({ block: "nearest" });
+    case "fit-evidence": focusField(true); return $("sky").focus({ preventScroll: true });
     case "observation": case "candidate": case "source": case "detection": close(); return select(kind, id);
     case "lookup": return openTrace(kind, id, { request: () => client.get("/evidence/lookup", { params: id.length === 64 ? { sha256: id } : { obs_id: id } }) });
     case "manifest": return openTrace(kind, id, { request: () => client.get(`/manifests/${id}`) });
@@ -1180,7 +1178,24 @@ function bind() {
   });
   $("image-brightness").oninput = () => setPlane(state.plane, { silent: true });
   for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setPointerMode(b.dataset.mode);
-  document.querySelector(".map-tools").addEventListener("click", (e) => { const b = e.target.closest("[data-panel]"); if (b) openPanel(b.dataset.panel); });
+  document.querySelector(".map-tools").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-panel]");
+    if (b) {
+      openTray(null);
+      openPanel(b.getAttribute("aria-expanded") === "true" ? "none" : b.dataset.panel);
+    }
+  });
+  for (const b of document.querySelectorAll("[data-tray]")) {
+    b.onclick = () => {
+      openTray(b.getAttribute("aria-expanded") === "true" ? null : b.dataset.tray);
+    };
+  }
+  for (const b of document.querySelectorAll(".close-panel")) b.onclick = closePanel;
+  $("show-credits").onclick = () => {
+    openDialog("Credits & citations", $("attribution").innerHTML);
+    $("dialog-content").querySelector("details").open = true;
+    $("dialog-content").querySelector(".software-version").textContent = state.health?.software_version || "";
+  };
   $("skip-inspector").onclick = (e) => { e.preventDefault(); openPanel("investigations"); $("inspector").focus(); };
   $("play").onclick = play;
   $("epoch-prev").onclick = () => { stopPlayback(); setEpoch(Math.max(0, epochs().findIndex((x) => x.id === state.frame) - 1), { push: true }); };
@@ -1254,12 +1269,19 @@ function bind() {
     const n = state.omni?.length || 0;
     if (e.key === "ArrowDown" && n) { e.preventDefault(); state.omniIndex = ((state.omniIndex ?? -1) + 1) % n; renderOmni(); }
     else if (e.key === "ArrowUp" && n) { e.preventDefault(); state.omniIndex = ((state.omniIndex ?? 0) - 1 + n) % n; renderOmni(); }
-    else if (e.key === "Escape") { $("omni-list").hidden = true; }
+    else if (e.key === "Escape" && !$("omni-list").hidden) { e.preventDefault(); $("omni-list").hidden = true; $("omni-input").setAttribute("aria-expanded", "false"); }
   });
   $("omni-list").addEventListener("mousedown", (e) => { const li = e.target.closest("[data-i]"); if (li) { e.preventDefault(); runOmni(state.omni[Number(li.dataset.i)]); } });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("overlap").hidden) { $("overlap").hidden = true; $("sky").focus(); }
-    if (e.key === "Escape" && sky.mode !== "pan" && !$("dialog").open) setPointerMode("pan");
+    if (e.key !== "Escape" || $("dialog").open || e.defaultPrevented) return;
+    if ($("service-menu").open) { $("service-menu").open = false; $("service-menu").querySelector("summary").focus(); return; }
+    if (!$("overlap").hidden) { $("overlap").hidden = true; $("sky").focus(); }
+    else if (sky.mode !== "pan") setPointerMode("pan");
+    else {
+      const tray = document.querySelector("[data-tray][aria-expanded=true]");
+      if (tray) { openTray(null); tray.focus(); }
+      else if (document.querySelector(".workspace").dataset.panel !== "none") closePanel();
+    }
   });
   new ResizeObserver(() => renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r))).observe($("chart-panel"));
 }
@@ -1269,7 +1291,6 @@ async function refreshHealth() {
     state.health = await client.get("/health");
     $("connection").dataset.state = "connected";
     $("connection").innerHTML = `<i></i>${state.health.offline ? "Offline mode" : "API connected"}`;
-    $("software-version").textContent = state.health.software_version ?? "";
     const w = state.health.worker;
     const msg = state.health.offline ? "Offline mode: nothing touches the network. Saved records and cached imagery stay available; uncached imagery and new data wait." :
       !w?.running ? "No data worker is running for this server: saved results are fully usable, but new jobs will wait until a worker starts." : "";
@@ -1294,10 +1315,6 @@ async function boot() {
     state.booted = true;
     syncUrl(false);
     document.body.dataset.booted = "1";
-    loadJudgeFacts().catch(() => {});
-    let seen = false;
-    try { seen = localStorage.getItem("heimdall.tour.seen") === "1"; } catch { seen = true; }
-    if (!seen && !location.search) notice("New here? Press Guide for a short tour through real saved results (skippable).");
     setInterval(() => { if (!document.hidden) refreshHealth().catch(() => {}); }, 30000);
   } catch (e) {
     const d = describe(e);

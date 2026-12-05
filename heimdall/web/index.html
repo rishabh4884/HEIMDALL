@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f7f8">
+  <meta name="theme-color" content="#0e1019">
   <title>HEIMDALL · SPHEREx Workbench</title>
   <link rel="icon" type="image/png" href="/transit-heron.png">
   <link rel="stylesheet" href="/workbench.css">
@@ -31,44 +31,31 @@
     <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v8c0 4-3 7-6 7s-4-1-6-4l-2-4a1.5 1.5 0 0 1 2.5-1.5L8 13"/></symbol>
   </svg>
   <header class="topbar">
-    <div class="brand"><img class="logo" src="/transit-heron.png" width="36" height="36" alt=""><span>HEIMDALL</span><span class="brand-divider"></span><span class="brand-sub">SPHEREx Workbench</span></div>
+    <div class="brand"><img class="logo" src="/transit-heron.png" width="36" height="36" alt=""><span>HEIMDALL</span></div>
     <form class="omnibox" id="omnibox" role="search" autocomplete="off">
       <label for="omni-input" class="visually-hidden">Search targets, saved runs, identifiers or coordinates</label>
       <svg aria-hidden="true"><use href="#i-search"></use></svg>
-      <input id="omni-input" type="search" placeholder="Target, run, tinv:/obs id, or RA Dec" role="combobox" aria-expanded="false" aria-controls="omni-list" aria-autocomplete="list" aria-describedby="omni-error">
+      <input id="omni-input" type="search" placeholder="Find object, record or sky position" role="combobox" aria-expanded="false" aria-controls="omni-list" aria-autocomplete="list" aria-describedby="omni-error">
       <ul id="omni-list" role="listbox" hidden></ul>
       <p id="omni-error" class="field-error" role="alert"></p>
     </form>
     <div class="top-actions">
+      <button id="open-field" class="quiet" type="button">Region &amp; run</button>
+      <details id="service-menu"><summary>Workbench</summary><div class="service-menu-body">
+      <button id="share" class="quiet" type="button">Copy view link</button>
+      <button id="show-credits" class="quiet" type="button">Credits &amp; citations</button>
       <span id="connection" class="connection" role="status"><i></i>Connecting</span>
       <button id="show-jobs" class="quiet" type="button" aria-haspopup="dialog">Jobs <span id="job-count" class="count" hidden></span></button>
       <button id="show-system" class="quiet" type="button" aria-haspopup="dialog">Data status</button>
-      <button id="show-guide" class="quiet" type="button" aria-haspopup="dialog">Guide</button>
+      <button id="show-guide" class="quiet" type="button" aria-haspopup="dialog">Instrument manual</button>
+      <div id="worker-banner" class="compact" hidden></div></div></details>
     </div>
   </header>
   <main class="page">
-    <div id="worker-banner" class="notice" role="status" hidden></div>
     <div id="notice" class="notice" role="status" hidden></div>
-    <section id="judge" class="judge" aria-labelledby="judge-title">
-      <div>
-        <p class="judge-kicker">HEIMDALL turns SPHEREx observations into auditable scientific conclusions.</p>
-        <h2 id="judge-title">Investigate any star, moving body or sky position in real SPHEREx data</h2>
-        <p class="judge-how">Search a name or coordinates, or select a region on the map. Every answer traces back to the archive images behind it.</p>
-        <p class="judge-example"><span>Worked example · Epsilon Indi B:</span> <span id="judge-facts" class="judge-facts">Real SPHEREx data · stored real-data investigation</span></p>
-        <p class="judge-caveat">Provisional: method not yet validated on real data.</p>
-      </div>
-      <div class="judge-actions"><label for="omni-input" class="primary judge-search"><svg><use href="#i-search"></use></svg>Investigate a star or position</label><button type="button" class="quiet judge-go judge-example-go" data-action="judge"><svg><use href="#i-arrow"></use></svg>See the worked example</button><small>The five stored cases are demonstrations, not the limit</small></div>
-    </section>
-    <section class="page-heading" aria-labelledby="title">
-      <div><h1 id="title">Explore the sky</h1><p id="subtitle">Explore SPHEREx observations and trace findings to their evidence.</p><div id="heading-chips" class="record-meta"></div></div>
-      <div class="heading-actions">
-        <button id="share" class="quiet" type="button"><svg><use href="#i-link"></use></svg>Copy link</button>
-        <button id="open-field" class="primary" type="button"><svg><use href="#i-search"></use></svg>Region &amp; run</button>
-      </div>
-    </section>
-    <div class="workspace" data-panel="investigations">
+    <div class="workspace" data-panel="none">
       <section class="map-panel" aria-labelledby="map-heading">
-        <div class="map-header">
+        <div class="map-header" id="map-navigation" hidden>
           <div><h2 id="map-heading">SPHEREx DR1 sky</h2><span id="map-mode">Galactic · Hammer</span></div>
           <div class="map-modes">
             <div class="segmented dark" role="group" aria-label="Pointer mode">
@@ -80,7 +67,7 @@
             <button id="focus-field" type="button" class="map-button" title="Focus selected field"><svg><use href="#i-focus"></use></svg>Focus</button>
           </div>
         </div>
-        <div class="band-bar" aria-labelledby="band-heading">
+        <div id="wavelength-instrument" hidden class="band-bar" aria-labelledby="band-heading">
           <div class="band-controls">
             <h3 id="band-heading" class="visually-hidden">Wavelength planes</h3>
             <button id="plane-prev" type="button" class="map-button icon" aria-label="Previous wavelength plane"><svg><use href="#i-prev"></use></svg></button>
@@ -93,7 +80,7 @@
           <p id="separate-note" class="band-note"></p>
         </div>
         <div class="map-stage" id="map-stage">
-          <canvas id="sky" tabindex="0" role="application" aria-roledescription="interactive sky map" aria-label="Interactive ICRS sky map. Arrow keys pan, plus and minus zoom. Every plotted record is also listed in the panels below." aria-describedby="map-description"></canvas>
+          <canvas id="sky" tabindex="0" role="application" aria-roledescription="interactive sky map" aria-label="Interactive ICRS sky map. Arrow keys pan, plus and minus zoom. Use the edge tools to inspect plotted records." aria-describedby="map-description"></canvas>
           <div id="map-banner" class="map-banner" hidden></div>
           <div id="map-compass" class="compass" aria-hidden="true"><svg viewBox="-30 -30 60 60"><circle r="2.5" class="hub"/><line id="compass-n" x1="0" y1="0" x2="0" y2="-20"/><line id="compass-e" x1="0" y1="0" x2="-20" y2="0"/><text id="compass-nl" x="0" y="-23">N</text><text id="compass-el" x="-25" y="4">E</text></svg></div>
           <div id="scale-bar" class="scale-bar" aria-hidden="true"><i></i><span></span></div>
@@ -103,7 +90,7 @@
           <div id="map-legend" class="map-legend" aria-label="Map legend"></div>
         </div>
         <div class="map-footer" id="map-description"><span id="coordinates">RA — · Dec —</span><span id="selection-summary" aria-live="polite"></span><span id="field-size">Field —</span></div>
-        <div class="ribbon" id="ribbon" aria-labelledby="ribbon-heading" hidden>
+        <div id="time-instrument" hidden><p id="time-empty" class="empty">Open a target or field with dated exposures to inspect its observation times.</p><div class="ribbon" id="ribbon" aria-labelledby="ribbon-heading" hidden>
           <h3 id="ribbon-heading" class="visually-hidden">Observation time ribbon</h3>
           <div class="ribbon-controls">
             <button id="epoch-prev" type="button" class="map-button icon" aria-label="Previous epoch"><svg><use href="#i-prev"></use></svg></button>
@@ -116,17 +103,25 @@
           </div>
           <div id="ribbon-track" class="ribbon-track" role="slider" tabindex="0" aria-label="Observation epoch" aria-valuemin="1"></div>
         </div>
+        </div>
         <p id="constellation-credit" class="image-credit" hidden></p>
         <div class="image-credit"><span id="image-status" role="status">Loading SPHEREx DR1 imagery…</span><a href="https://doi.org/10.26131/IRSA679" target="_blank" rel="noopener noreferrer">NASA / IPAC IRSA · DR1</a></div>
       </section>
+      <div class="instrument-dock" aria-label="Sky instruments">
+        <button type="button" data-tray="wavelength-instrument" aria-controls="wavelength-instrument" aria-expanded="false">Wavelength <output id="plane-readout"></output></button>
+        <button type="button" data-tray="time-instrument" aria-controls="time-instrument" aria-expanded="false">Time <output id="time-readout">All visits</output></button>
+        <button type="button" data-tray="map-navigation" aria-controls="map-navigation" aria-expanded="false">Navigation</button>
+      </div>
       <nav class="map-tools" aria-label="Workbench panels">
-        <button class="quiet" type="button" data-panel="investigations" aria-expanded="true" aria-controls="inspector">Investigation</button>
+        <button class="quiet" type="button" data-panel="objects" aria-controls="workbench-controls" aria-expanded="false"><svg><use href="#i-search"></use></svg>Objects</button>
+        <button class="quiet" type="button" data-panel="investigations" aria-expanded="false" aria-controls="inspector"><svg><use href="#i-focus"></use></svg>Investigation</button>
         <button class="quiet" type="button" data-panel="charts" aria-expanded="false" aria-controls="chart-panel"><svg><use href="#i-chart"></use></svg>Measurements</button>
         <button class="quiet" type="button" data-panel="twin" aria-expanded="false" aria-controls="twin-panel"><svg><use href="#i-twin"></use></svg>Compare images</button>
         <button class="quiet" type="button" data-panel="layers" aria-expanded="false" aria-controls="workbench-controls"><svg><use href="#i-layers"></use></svg>Layers &amp; filters <span id="filter-count" class="count" hidden></span></button>
       </nav>
       <aside class="rail" id="workbench-controls" aria-label="Library, layers and filters">
-        <div class="rail-top"><h2>Library</h2><div class="segmented" id="library-tabs" role="group" aria-label="Record type"><button type="button" data-library="targets" aria-pressed="true">Demonstrations</button><button type="button" data-library="runs" aria-pressed="false">Saved fields</button></div></div>
+        <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>
+        <div class="rail-top"><h2>Objects &amp; fields</h2><div class="segmented" id="library-tabs" role="group" aria-label="Record type"><button type="button" data-library="targets" aria-pressed="true">Targets</button><button type="button" data-library="runs" aria-pressed="false">Saved fields</button></div></div>
         <div id="library" class="library" aria-busy="true"><p class="empty">Loading investigations…</p></div>
         <section class="rail-section" aria-labelledby="layers-title">
           <h2 id="layers-title"><svg><use href="#i-layers"></use></svg>Map layers</h2>
@@ -143,25 +138,31 @@
         </section>
       </aside>
       <section class="inspector" id="inspector" tabindex="-1" aria-labelledby="record-title">
+    <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>
+        <section class="page-heading" aria-labelledby="title">
+      <div><h1 id="title">Explore the sky</h1><p id="subtitle">Explore SPHEREx observations and trace findings to their evidence.</p><div id="heading-chips" class="record-meta"></div></div>
+    </section>
         <header id="record-header"><h2 id="record-title">Investigation</h2></header>
         <div class="inspector-tabs" id="inspector-tabs" role="tablist" aria-label="Investigation views">
-          <button type="button" role="tab" id="tab-answer" data-tab="answer" aria-selected="true" aria-controls="record">Quick answer</button><button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-selected="false" aria-controls="record">Evidence</button><button type="button" role="tab" id="tab-deeper" data-tab="deeper" aria-selected="false" aria-controls="record">Deeper dive</button><button type="button" role="tab" id="tab-history" data-tab="history" aria-selected="false" aria-controls="record">History</button>
+          <button type="button" role="tab" id="tab-answer" data-tab="answer" aria-selected="true" aria-controls="record">Quick answer</button><button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-selected="false" aria-controls="record">Evidence</button><button type="button" role="tab" id="tab-deeper" data-tab="deeper" aria-selected="false" aria-controls="record">Deep Dive</button><button type="button" role="tab" id="tab-history" data-tab="history" aria-selected="false" aria-controls="record">History</button>
         </div>
         <div class="trace-nav" id="trace-nav" hidden><button type="button" id="trace-back" class="text-button">Back</button><button type="button" id="trace-forward" class="text-button">Forward</button><span id="trace-label"></span></div>
         <div id="record" role="tabpanel" aria-labelledby="tab-answer" aria-busy="true"><p class="empty">Loading saved evidence…</p></div>
       </section>
       <section class="chart-panel" id="chart-panel" aria-labelledby="chart-heading">
+        <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>
         <div class="chart-header"><div><h2 id="chart-heading"><svg><use href="#i-chart"></use></svg>Measurements</h2><p id="chart-subtitle">Select an investigation to inspect its data.</p></div>
           <div class="chart-switch"><select id="chart-kind" aria-label="Chart type"><option value="motion">Motion</option><option value="flux">Flux over time</option><option value="spectrum">Spectrum</option><option value="observations">Observations</option></select>
           <button id="chart-table" type="button" class="quiet" aria-pressed="false">Table</button></div></div>
         <div id="chart"></div>
       </section>
       <section class="twin-panel" id="twin-panel" aria-labelledby="twin-heading">
+        <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>
         <div class="chart-header"><div><h2 id="twin-heading"><svg><use href="#i-twin"></use></svg>Compare observation images</h2><p class="compact">Two exact cached products resampled by the server onto one north-up grid. Display stretches only.</p></div></div>
         <div id="twin"></div>
       </section>
     </div>
-    <footer class="page-footer"><span>HEIMDALL <span id="software-version"></span> · SPHEREx research workbench</span><span>DR1 survey imagery with HEIMDALL evidence overlays. Indexed is not analysed; nothing here is a validated detection.</span></footer>
+    <template id="attribution"><footer class="page-footer"><span>HEIMDALL <span class="software-version"></span> · SPHEREx research workbench</span><span>DR1 survey imagery with HEIMDALL evidence overlays. Indexed is not analysed; nothing here is a validated detection.</span></footer>
     <details class="credits" id="credits">
       <summary>Credits, data acknowledgements and citations</summary>
       <p>HEIMDALL is an independent NASA Space Apps Challenge project. It is not endorsed by or affiliated with NASA, JPL, Caltech/IPAC, ESA or CDS; their names identify data sources only.</p>
@@ -175,7 +176,7 @@
         <li><strong>HiPS</strong>: Fernique et al. 2015, A&amp;A 578, A114. <strong>Software</strong>: Astropy (Astropy Collaboration 2013, 2018, 2022), NumPy (Harris et al. 2020), SciPy (Virtanen et al. 2020).</li>
       </ul>
       <p>HEIMDALL's code is MIT-licensed; third-party data stay under their providers' terms. Full list: CREDITS.md in the repository.</p>
-    </details>
+    </details></template>
   </main>
   <div id="announcer" class="visually-hidden" aria-live="polite"></div>
   <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-header"><h2 id="dialog-title"></h2><button id="close-dialog" type="button" class="quiet">Close</button></div><div id="dialog-content"></div></dialog>

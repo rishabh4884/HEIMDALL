@@ -62,7 +62,7 @@ export function chartModel(state, matches, kind = state.chart, axis = state.axis
   return { kind: "observations" };
 }
 
-const PALETTE = ["#167c70", "#a9641f", "#3d6fb5", "#9a4f8e", "#5b7d1f", "#b2463f", "#4b5563"];
+const PALETTE = ["#adbbff", "#b4a7ff", "#3d6fb5", "#9a4f8e", "#92d4be", "#b2463f", "#c3c9dc"];
 
 function extent(values) {
   const v = values.filter(finite);
@@ -119,7 +119,7 @@ export function renderChart(root, subtitle, state, matches) {
   const px = (x) => plot.left + (x - x0) / (x1 - x0) * (plot.right - plot.left);
   const py = (y) => plot.bottom - (y - y0) / (y1 - y0) * (plot.bottom - plot.top);
   const groups = [...new Set(plotted.map((p) => p.group))];
-  const colour = (g = "") => g === "Catalogue expectation" ? "#a9641f" : g.startsWith("Upper") ? "#78538f" : PALETTE[groups.indexOf(g) % PALETTE.length];
+  const colour = (g = "") => g === "Catalogue expectation" ? "#b4a7ff" : g.startsWith("Upper") ? "#78538f" : PALETTE[groups.indexOf(g) % PALETTE.length];
   let under = "";
   if (kind === "spectrum") {
     for (const [det, [lo, hi]] of Object.entries(DETECTOR_RANGE_UM)) {

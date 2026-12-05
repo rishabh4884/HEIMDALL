@@ -1,11 +1,12 @@
 # Running the HEIMDALL workbench
 
 Traceability for F01–F32, design decisions and verification evidence: `docs/FRONTEND_LEDGER.md`. To verify in a real browser, run
-`node scripts/browser_check.mjs --base http://127.0.0.1:8765`. It drives headless Chrome through 23 workflows and fails on any
+`node scripts/browser_check.mjs --base http://127.0.0.1:8765`. It drives headless Chrome through instrument workflows and fails on any
 console error. Run `node --test tests/test_frontend_modules.mjs` for the pure modules.
 
 ## Using the instrument
 
+- **Sky workspace.** The map fills the viewport. Open Objects for targets and saved fields, or open Investigation, Measurements, Compare images, or Layers & filters along the edge. Each panel scrolls independently. Close it with its × button or Escape. Wavelength, Time and Navigation expand from the bottom edge. Workbench contains jobs, data status, the instrument manual, view sharing and citations.
 - **Links and history.** Every deliberate change becomes a stable link:
   - record, camera, wavelength plane, layers, filters and selection;
   - epoch, tab, comparison pair, twin-view pair and Separate state.
@@ -16,7 +17,7 @@ console error. Run `node --test tests/test_frontend_modules.mjs` for the pure mo
 - **Pointer modes.** *Pan*, *Box* and *Lasso*. Coincident points open a chooser. *Select visible* and *Region & run → select
   within radius* are the keyboard alternatives.
 - **Wavelength strip.** Shows all 102 DR1 planes, laid out per the IRSA metadata (planes 51 and 52 are intentionally blank).
-  Gold ticks are this record's measurements at their calibrated wavelengths. *Separate* splits the strip into six detector lanes;
+  Violet ticks are this record's measurements at their calibrated wavelengths. *Separate* splits the strip into six detector lanes;
   the arrangement is illustrative.
 - **Time ribbon.** Plays only real epochs, spaced by elapsed time or in equal steps. Playback pauses on inspection or when the
   page is hidden.
@@ -32,7 +33,7 @@ python3 -m heimdall serve
 
 Open <http://127.0.0.1:8765/>. There is no separate frontend build. The app reads the state directory used by this server. For a fresh state, import your evidence bundle first using the evidence commands in the main README. For jobs that need live access, start the API with an existing separate worker, or start the API with `--with-worker` when there is no existing worker for that state.
 
-The default view draws genuine [SPHEREx DR1 HiPS](https://caltech-ipac.github.io/irsa-tutorials/spherex-hipscube/) display pixels in a Galactic Hammer projection. The entire sky fits at full extent. Zooming and panning recenter the same spherical projection and request native-resolution tiles when useful. Drag to move between fields once zoomed in. **Focus** centers the current investigation, and **Select region** starts a coordinate query from a point on the map. Open **Layers & filters**, **Investigations** or **Measurements** below the map when needed. Plane numbers are one-based in the interface and correspond to the 102 official central wavelengths. Planes 51 and 52 are intentionally blank dichroic channels.
+The default view draws genuine [SPHEREx DR1 HiPS](https://caltech-ipac.github.io/irsa-tutorials/spherex-hipscube/) display pixels in a Galactic Hammer projection. The entire sky fits at full extent. Zooming and panning recenter the same spherical projection and request native-resolution tiles when useful. Drag to move between fields once zoomed in. **Focus** centers the current investigation, and **Select region** starts a coordinate query from a point on the map. Open **Layers & filters**, **Investigation** or **Measurements** at the edge of the sky. Plane numbers are one-based in the interface and correspond to the 102 official central wavelengths. Planes 51 and 52 are intentionally blank dichroic channels.
 
 HiPS requests use IRSA's public imagery URL and do not use TAP, SIA or the investigation worker. The `spherex-dr1-hips` folder in the configured cache holds imagery already opened, with a bounded budget and overview-image preference. Open the desired planes and zoom levels online once before running `HEIMDALL_OFFLINE=1 python3 -m heimdall serve` for an offline demonstration. If detail tiles are unavailable, the viewport uses the cached lower-resolution overview of that same plane. If the selected plane is unavailable, the UI reports that state and keeps the overlays usable. No survey image is synthesized.
 
