@@ -470,7 +470,16 @@ def _target(engine, args) -> int:
     if args.action == "list":
         for t in engine.targets():
             saved = t["saved"]
-            print(f"{t['target_id']}  {t['name']:45s} {t['category']:14s} " + (f"saved: {saved['status']['execution']}/{saved['status']['test_status']}" if saved else "not yet run"))
+            if saved:
+                status = saved["status"]
+                summary = f"saved: {status.get('execution', 'unknown')}/{status.get('test_status', 'unknown')}"
+            elif t.get("attempt_available"):
+                summary = "attempt recorded"
+            else:
+                summary = "not yet run"
+            if t.get("record_error"):
+                summary += f" ({t['record_error']})"
+            print(f"{t['target_id']}  {t['name']:45s} {t['category'] or 'unknown':14s} {summary}")
         return 0
     if args.action == "matrix":
         from .targets.matrix import build_matrix
