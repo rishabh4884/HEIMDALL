@@ -46,7 +46,7 @@ from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.0.0-provisional"
+TARGET_METHODS_VERSION = "targets-1.0.1-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 

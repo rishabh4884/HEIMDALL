@@ -110,6 +110,26 @@ class TemporalSpectralTests(unittest.TestCase):
         z1 = variability_test(s, TemporalParams(flux_systematic_fraction=0.05)).significance.sigma_equivalent
         self.assertLess(z1, z0)
 
+    def test_each_analysis_uses_only_the_calibration_it_needs(self):
+        pts = [point("a", 61000, 0, 1.2, 120), point("b", 61001, 0, 1.4, 140), point("c", 61002, 0, 1.5, 150)]
+        extra = [point("unknown-wave", 61003, 1, math.nan, 200), point("invalid-flux", 61003, 1, 1.2, math.inf),
+                 point("invalid-error", 61003, 1, 1.2, 50, -1), point("untimed", math.nan, 1, 1.2, 100)]
+        spectrum = assemble_spectrum("S", extra + pts)
+        self.assertEqual(len(spectrum.points), 7)
+        self.assertEqual(spectrum.points[-1].obs_id, "unknown-wave")
+        self.assertEqual(spectrum.slope["n_points"], 4)
+        self.assertEqual(spectrum.band_means[0]["n_points"], 5)
+        self.assertTrue(any("lack a usable wavelength" in note for note in spectrum.notes))
+        self.assertEqual({p.obs_id for s in build_series(extra + pts, 0.5, "S") for p in s.points}, {"a", "b", "c"})
+        self.assertEqual(compare_point_sets("test", extra[:3], pts, .5).reasons, ["NO_USABLE_BANDPASS_OR_FLUX"])
+
+    def test_series_respects_the_narrowest_bandpass_in_the_group(self):
+        pts = [point("a", 61000, 0, 1.2, 120), point("b", 61001, 0, 1.201, 120), point("c", 61002, 0, 1.21, 120)]
+        pts[1].bandwidth_um = .004
+        groups = build_series(pts, .5, "S")
+        self.assertEqual([[p.obs_id for p in s.points] for s in groups], [["a", "b"], ["c"]])
+        self.assertAlmostEqual(groups[0].tolerance_um, .002)
+
     def test_spectrum_coverage_states_and_comparison(self):
         pts = [point("a", 61000, 0, 1.2, 100), point("b", 61000, 0, 1.4, 120), point("c", 61000, 0, 1.5, 130),
                point("x", 61000, 0, 3.0, 50, det=4, usable=False)]

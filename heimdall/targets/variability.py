@@ -36,7 +36,7 @@ MIN_EPOCHS_FOR_TREND = 3
 MIN_EPOCHS_FOR_PERIOD = 6  # and a baseline of at least two cycles of any candidate period
 CONTAMINATION_RATIO_LIMIT = 0.1
 MIN_CONTROL_SERIES = 5  # completed control series needed before an empirical false-alarm fraction is computed
-METHOD_VERSION = "1.3.0-provisional"  # 1.2.0: comparison records; 1.3.0: their limitations are verdict caveats (D-008)
+METHOD_VERSION = "1.3.1-provisional"  # Finite flux/error inputs and a shared bandpass tolerance across epochs.
 
 
 def _point(m: dict, epoch_of: dict[str, int], gaia: str | None = None) -> tuple[SeriesPoint | None, dict | None]:

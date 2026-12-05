@@ -250,7 +250,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertNotEqual(CFG.hash, other.hash)
         self.assertEqual(EngineConfig.from_dict(CFG.to_dict()).hash, CFG.hash)
         self.assertEqual(EngineConfig.from_dict({"planetx": {"link_rate_info_fraction": 0.5}}).planetx.link_rate_info_fraction, 0.5)
-        self.assertTrue(CFG.version.startswith("1.2.0"))
+        self.assertTrue(CFG.version.startswith("1.2."))
 
     def test_invalid_values_are_rejected(self):
         for bad in (0.0, -1.0, float("nan"), float("inf")):

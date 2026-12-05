@@ -45,14 +45,15 @@ class Spectrum:
 
 
 def assemble_spectrum(source_id: str, points: list[SeriesPoint], min_snr_slope: float = 3.0) -> Spectrum:
-    pts = sorted(points, key=lambda p: (p.wavelength_um if p.wavelength_um is not None else math.inf, p.mjd or 0.0, p.obs_id))
+    pts = sorted(points, key=lambda p: (p.wavelength_um if p.has_wavelength else math.inf,
+                                        p.mjd if p.mjd is not None and math.isfinite(p.mjd) else math.inf, p.obs_id))
     coverage = []
     band_means = []
     for det, (lo, hi) in DETECTOR_BANDS_UM.items():
         in_band = [p for p in pts if p.detector == det]
-        usable = [p for p in in_band if p.usable and p.flux_ujy is not None and p.flux_sigma_ujy]
+        usable = [p for p in in_band if p.usable and p.snr is not None]
         state = "MEASURED" if usable else ("COVERED_NOT_USABLE" if in_band else "NOT_IN_SELECTION")
-        wl = [p.wavelength_um for p in usable if p.wavelength_um is not None and math.isfinite(p.wavelength_um)]
+        wl = [p.wavelength_um for p in usable if p.has_wavelength]
         coverage.append({"detector": det, "nominal_range_um": [lo, hi], "state": state, "n_measurements": len(in_band),
                          "n_usable": len(usable), "wavelength_min_um": min(wl) if wl else None,
                          "wavelength_max_um": max(wl) if wl else None})
@@ -61,8 +62,8 @@ def assemble_spectrum(source_id: str, points: list[SeriesPoint], min_snr_slope: 
             band_means.append({"detector": det, "n_points": len(usable), "weighted_mean_ujy": wm.mean,
                                "sigma_ujy": wm.sigma, "chi2": wm.chi2, "dof": wm.dof, "method_id": "band_weighted_mean",
                                "note": "chi2 includes genuine spectral structure within the band; it is not a variability test"})
-    good = [p for p in pts if p.usable and p.flux_ujy is not None and p.flux_sigma_ujy and p.flux_ujy > 0
-            and p.wavelength_um and p.flux_ujy / p.flux_sigma_ujy >= min_snr_slope]
+    good = [p for p in pts if p.usable and p.has_wavelength and p.snr is not None and p.flux_ujy > 0
+            and p.snr >= min_snr_slope]
     slope = None
     if len(good) >= 3 and len({round(p.wavelength_um, 4) for p in good}) >= 2:
         x = np.log10([p.wavelength_um for p in good])
@@ -80,6 +81,9 @@ def assemble_spectrum(source_id: str, points: list[SeriesPoint], min_snr_slope: 
                  "meaning": "d log10(F_nu) / d log10(lambda); descriptive, not a physical model"}
     sources = sorted({p.wavelength_source for p in pts if p.wavelength_source})
     notes = []
+    missing = sum(1 for p in pts if not p.has_wavelength)
+    if missing:
+        notes.append(f"{missing} measurement(s) lack a usable wavelength and are excluded from wavelength-dependent fits.")
     if "WCS-WAVE" in sources:
         notes.append("WCS-WAVE wavelengths are approximate (about 1 nm); CWAVE/CBAND calibration gives science values")
     return Spectrum(source_id=source_id, points=pts, coverage=coverage, band_means=band_means, slope=slope,
@@ -100,8 +104,8 @@ class SpectralComparison:
 
 def compare_point_sets(label: str, a: list[SeriesPoint], b: list[SeriesPoint], tolerance_fraction: float) -> SpectralComparison:
     """Compare two sets of measurements at matched wavelengths (same detector, |dlambda| <= tol x bandwidth)."""
-    ua = [p for p in a if p.usable and p.wavelength_um and p.bandwidth_um and p.flux_sigma_ujy]
-    ub = [p for p in b if p.usable and p.wavelength_um and p.bandwidth_um and p.flux_sigma_ujy]
+    ua = [p for p in a if p.usable and p.has_bandpass and p.snr is not None]
+    ub = [p for p in b if p.usable and p.has_bandpass and p.snr is not None]
     releases = {p.release for p in ua} | {p.release for p in ub}
     if len(releases) > 1:
         return SpectralComparison(label, "INCOMPATIBLE", [f"RELEASE_MISMATCH:{sorted(map(str, releases))}"], 0, [], None, len(ua), len(ub))
@@ -124,7 +128,8 @@ def compare_point_sets(label: str, a: list[SeriesPoint], b: list[SeriesPoint], t
         pairs.append({"obs_a": p.obs_id, "obs_b": q.obs_id, "detector": p.detector, "wavelength_a_um": p.wavelength_um,
                       "wavelength_b_um": q.wavelength_um, "flux_a_ujy": p.flux_ujy, "flux_b_ujy": q.flux_ujy, "z": z})
     if not pairs:
-        return SpectralComparison(label, "NOT_ASSESSABLE", ["NO_WAVELENGTH_OVERLAP"], 0, [], None, len(ua), len(ub))
+        reason = "NO_WAVELENGTH_OVERLAP" if ua and ub else "NO_USABLE_BANDPASS_OR_FLUX"
+        return SpectralComparison(label, "NOT_ASSESSABLE", [reason], 0, [], None, len(ua), len(ub))
     chi2 = float(sum(p["z"] ** 2 for p in pairs))
     return SpectralComparison(label, "COMPLETED", [], len(pairs), pairs, chi2_significance(chi2, len(pairs)),
                               len(ua) - len(pairs), len(ub) - len(pairs))

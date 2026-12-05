@@ -183,6 +183,14 @@ class StateMachineTests(Base):
 
 
 class InventoryTests(Base):
+    def test_same_cone_reuses_its_completed_sync_at_full_precision(self):
+        s = self.svc()
+        cone = RegionSpec(150.000000003, 2.1876258439, 0.050000003, (2,))
+        s.ensure_index(cone)
+        self.work(s)
+        self.assertTrue(s.index_status(cone)["indexed"])
+        self.assertIsNotNone(s.observations(cone))
+
     def test_polygon_and_cone_geometry(self):
         poly = parse_polygon(POLY)
         self.assertEqual(len(poly), 4)

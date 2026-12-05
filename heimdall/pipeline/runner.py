@@ -53,7 +53,7 @@ from ..ingest.spherex import read_spherex_mef
 from .interfaces import ComputationStatus
 from .results import INVESTIGATION_SCHEMA, canonical_hash, plain, scientific_core
 
-PIPELINE_VERSION = "1.0.0"
+PIPELINE_VERSION = "1.0.1"
 STAGES = ("discovery", "selection", "retrieval", "calibration", "ingestion", "detection", "epochs", "association",
           "photometry", "source_analysis", "transients_and_linking", "context", "validation", "reasoning", "investigation", "outputs")
 GLOBAL_UNAVAILABLE = [

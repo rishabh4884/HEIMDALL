@@ -101,8 +101,18 @@ class SeriesPoint:
     reasons: list[str] = field(default_factory=list)
 
     @property
+    def has_wavelength(self) -> bool:
+        return self.wavelength_um is not None and math.isfinite(self.wavelength_um) and self.wavelength_um > 0
+
+    @property
+    def has_bandpass(self) -> bool:
+        return (self.has_wavelength and self.bandwidth_um is not None
+                and math.isfinite(self.bandwidth_um) and self.bandwidth_um > 0)
+
+    @property
     def snr(self) -> float | None:
-        if self.flux_ujy is None or not self.flux_sigma_ujy:
+        if (self.flux_ujy is None or not math.isfinite(self.flux_ujy) or self.flux_sigma_ujy is None
+                or not math.isfinite(self.flux_sigma_ujy) or self.flux_sigma_ujy <= 0):
             return None
         return self.flux_ujy / self.flux_sigma_ujy
 
@@ -122,8 +132,8 @@ class ComparableSeries:
 
 
 def build_series(points: list[SeriesPoint], tolerance_fraction: float, id_prefix: str) -> list[ComparableSeries]:
-    usable = [p for p in points if p.usable and p.wavelength_um is not None and p.bandwidth_um
-              and math.isfinite(p.wavelength_um) and p.flux_ujy is not None and p.flux_sigma_ujy and p.mjd is not None]
+    usable = [p for p in points if p.usable and p.has_bandpass and p.snr is not None
+              and p.mjd is not None and math.isfinite(p.mjd)]
     groups: dict[tuple[int, str], list[SeriesPoint]] = defaultdict(list)
     for p in usable:
         groups[(p.detector or 0, p.release or "UNKNOWN")].append(p)
@@ -136,7 +146,11 @@ def build_series(points: list[SeriesPoint], tolerance_fraction: float, id_prefix
             tol = tolerance_fraction * anchor.bandwidth_um
             members = [anchor]
             j = i + 1
-            while j < len(pts) and pts[j].wavelength_um - anchor.wavelength_um <= tol:
+            while j < len(pts):
+                next_tol = min(tol, tolerance_fraction * pts[j].bandwidth_um)
+                if pts[j].wavelength_um - anchor.wavelength_um > next_tol:
+                    break
+                tol = next_tol
                 members.append(pts[j])
                 j += 1
             i = j

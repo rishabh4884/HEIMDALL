@@ -97,6 +97,9 @@ class IngestTests(unittest.TestCase):
         r = ingest(self.variant("finast", lambda h: h["IMAGE"].header.__setitem__("FINAST", 1)))
         self.assertFalse(r.qc.excluded)
         self.assertFalse(r.qc.suitability["astrometry"])
+        detections = detect(prepare(r.image, CFG), CFG).accepted
+        self.assertTrue(any(d.fit_status == "CONVERGED" and d.flux_sigma_ujy > 0 for d in detections))
+        self.assertFalse(any(d.astrometry_usable for d in detections))
 
     def test_unreadable_file(self):
         bad = self.tmp / "bad.fits"

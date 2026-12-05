@@ -93,7 +93,7 @@ class ControlOffset:
 
 def _measure_centroid(an: ImageAnalysis, ra: float, dec: float, cfg: EngineConfig) -> CentroidMeasurement | None:
     img = an.image
-    if not img.contains(ra, dec, margin_px=cfg.detection.edge_margin_px):
+    if not img.qc.suitability["astrometry"] or not img.contains(ra, dec, margin_px=cfg.detection.edge_margin_px):
         return None
     x, y = (float(v) for v in img.world_to_pixel(ra, dec))
     fit = fit_psf(an, x, y, cfg.detection, fixed=False)
@@ -213,7 +213,7 @@ def measure_image(img: SpectralImage, target: ReferenceAstrometry, controls: lis
     forced: ForcedMeasurement = forced_photometry(an, ex.ra_deg, ex.dec_deg, cfg)
     cen = _measure_centroid(an, ex.ra_deg, ex.dec_deg, cfg)
     x, y = (float(v) for v in img.world_to_pixel(ex.ra_deg, ex.dec_deg))
-    reasons: list[str] = []
+    reasons = list(img.qc.suitability_reasons.get("astrometry", []))
     flags = sorted(set(forced.peak_flags) | set(forced.footprint_warning_flags) | (set(cen.flags) if cen else set()))
     sat = any(f in SATURATION_FLAGS for f in flags)
     if sat:

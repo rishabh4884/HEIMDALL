@@ -46,7 +46,7 @@ from .skygeom import offsets_arcsec
 from .stats import mad_std
 
 DETECTION_METHOD_ID = "matched_filter_psf_fit"
-DETECTION_METHOD_VERSION = "1.0.0"
+DETECTION_METHOD_VERSION = "1.0.1"
 MJY_TO_UJY = 1e12
 # Relative standard error of a MAD-based standard deviation for Gaussian data: 1 / sqrt(2 x 0.3675).
 MAD_STD_RELATIVE_SE = 1.1664
@@ -286,7 +286,7 @@ def _record(an: ImageAnalysis, fit: PsfFit, snr_peak: float, det_id: str, invert
     return DetectionRecord(
         det_id=det_id, obs_id=img.obs_id, x=float(fit.x), y=float(fit.y), ra=ra, dec=dec,
         cov_sky_arcsec2=cov_sky.tolist(), sigma_major_arcsec=float(math.sqrt(max(np.linalg.eigvalsh(cov_sky)[-1], 0.0))),
-        astrometry_usable=usable, amplitude=float(fit.amp), amplitude_sigma=amp_sigma,
+        astrometry_usable=usable and img.qc.suitability["astrometry"], amplitude=float(fit.amp), amplitude_sigma=amp_sigma,
         flux_ujy=float(fit.amp * omega * MJY_TO_UJY), flux_sigma_ujy=float(amp_sigma * omega * MJY_TO_UJY),
         solid_angle_sr=float(omega), solid_angle_source=omega_src, snr_peak=float(snr_peak),
         snr_fit=float(fit.amp / amp_sigma) if amp_sigma > 0 else math.nan, chi2_red=float(fit.chi2_red),

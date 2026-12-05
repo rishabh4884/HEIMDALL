@@ -76,6 +76,18 @@ class AstrometryTests(unittest.TestCase):
         far = r.at_mjd(astrometry.jyear_to_mjd(2026.0)).cov_arcsec2[0][0]
         self.assertGreater(far, near)
 
+    def test_parallax_error_matches_the_displacement_for_a_one_sigma_change(self):
+        r = ref_with(plx=50, ra=25, dec=40)
+        mjd = 61000
+        baseline = r.at_mjd(mjd)
+        r.parallax_err_mas = 1
+        propagated = np.asarray(r.at_mjd(mjd).cov_arcsec2)
+        r.parallax_mas += r.parallax_err_mas
+        displaced = r.at_mjd(mjd)
+        shift = 3600 * np.array([(displaced.ra_deg - baseline.ra_deg) * np.cos(np.radians(r.dec_deg)),
+                                 displaced.dec_deg - baseline.dec_deg])
+        np.testing.assert_allclose(propagated - baseline.cov_arcsec2, np.outer(shift, shift), rtol=1e-5, atol=1e-15)
+
     def test_unresolved_reference_refuses_propagation(self):
         r = ReferenceAstrometry(target_id="T", catalogue="x", status="UNRESOLVED")
         with self.assertRaises(ValueError):
@@ -170,11 +182,12 @@ class ResolutionTests(unittest.TestCase):
 
     def test_catwise_proper_motion_is_converted_from_arcsec_to_mas(self):
         head = ",".join(astrometry.CATWISE_COLUMNS)
-        row = "J0855,133.78,-7.244,0.1,0.1,-8.0,0.9,0.1,0.1,18.3,,13.9,0.03,1N105,,"
+        row = "J0855,133.78,-7.244,0.1,0.1,-8.0,0.9,0.1,0.1,18.3,,13.9,0.03,1N105,0.45,0.031"
         svc, _ = self.service((head + "\n" + row + "\n").encode())
         ref = astrometry.resolve(NASA_TARGETS["NASA-03"], svc)
         self.assertEqual(ref.status, "RESOLVED")
         self.assertAlmostEqual(ref.pmra_mas_yr, -8000.0)
+        self.assertEqual((ref.parallax_mas, ref.parallax_err_mas), (450, 31))
         self.assertEqual(ref.epoch_mjd, astrometry.CATWISE_REFERENCE_MJD)
 
 
@@ -426,6 +439,17 @@ class MeasurementTests(unittest.TestCase):
         self.assertLess(math.hypot(*m.corrected_offset_arcsec), 0.6)
         self.assertEqual(m.registration["status"], "UNCONSTRAINED")
         self.assertIn("psf_fwhm_arcsec", m.to_dict())
+
+    def test_failed_astrometric_solution_keeps_target_flux_out_of_motion_fit(self):
+        from copy import copy, deepcopy
+        img = copy(self.images[0])
+        img.qc = deepcopy(img.qc)
+        img.qc.unsuitable("astrometry", "FINE_ASTROMETRY_NOT_GOOD")
+        m = measure_image(img, self.target_ref(), [], [], self.cfg)
+        self.assertGreater(m.forced["snr"], 20)
+        self.assertIsNone(m.corrected_offset_arcsec)
+        motion = analyse_motion([m.to_dict()], self.target_ref(), .2)
+        self.assertIn("FINE_ASTROMETRY_NOT_GOOD", motion["excluded"][0]["reasons"])
 
     def test_common_astrometric_offset_is_absorbed_by_the_control_stars(self):
         """Catalogue positions of the target and every control are all shifted by 3 arcsec: a pure registration-like error."""

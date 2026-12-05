@@ -21,7 +21,7 @@ from ..pipeline.interfaces import config_hash
 
 # 1.1.0: context section (Gaia DR3 and JPL SB Ident matching parameters).
 # 1.2.0: planetx.link_rate_info_fraction (effective-dof linking criterion).
-ENGINE_CONFIG_VERSION = "1.2.0-provisional"
+ENGINE_CONFIG_VERSION = "1.2.1-provisional"
 
 # Pixels with these flags are excluded from fits. Source: IRSA SPHEREx
 # Spectrophotometry Tool documentation ("Pixels with any of the following flags

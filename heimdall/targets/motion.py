@@ -57,7 +57,7 @@ def usable_points(measurements: list[dict]) -> tuple[list[dict], list[dict]]:
         else:
             c = m.get("centroid")
             if c is None or c["fit_status"] != "CONVERGED":
-                why.append("CENTROID_NOT_CONVERGED")
+                why.append("FINE_ASTROMETRY_NOT_GOOD" if "FINE_ASTROMETRY_NOT_GOOD" in m.get("reasons", []) else "CENTROID_NOT_CONVERGED")
             elif c["snr"] < MIN_CENTROID_SNR:
                 why.append(f"CENTROID_SNR_BELOW_{MIN_CENTROID_SNR:g}")
             if m.get("saturation_risk"):
@@ -139,7 +139,7 @@ def control_null_test(measurements: list[dict], floor_arcsec: float) -> dict:
 
 def analyse_motion(measurements: list[dict], ref: ReferenceAstrometry, floor_arcsec: float, *, mjd_ref: float | None = None) -> dict:
     keep, dropped = usable_points(measurements)
-    out: dict = {"method_id": "target_motion", "method_version": "1.0.0-provisional", "n_images": len(measurements), "n_usable": len(keep),
+    out: dict = {"method_id": "target_motion", "method_version": "1.0.1-provisional", "n_images": len(measurements), "n_usable": len(keep),
                  "excluded": dropped, "units": {"position": "arcsec (tangent plane, east/north)", "velocity": "arcsec/yr (angular, not physical)"}}
     mjds = np.array([m["mjd"] for m in keep], dtype=float)
     epochs, _ = build_epochs([(m["obs_id"], m["mjd"]) for m in keep], 5.0)

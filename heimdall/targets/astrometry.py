@@ -124,11 +124,16 @@ class ReferenceAstrometry:
             dec += plx_dec / 3600.0
         var_ra = (self.ra_err_mas / 1e3) ** 2 + (self.pmra_err_mas_yr * dt / 1e3) ** 2
         var_dec = (self.dec_err_mas / 1e3) ** 2 + (self.pmdec_err_mas_yr * dt / 1e3) ** 2
-        if self.parallax_err_mas:
-            var_ra += (self.parallax_err_mas / 1e3) ** 2 * (plx_ra / max(self.parallax_mas, 1e-9) * 1e3) ** 2 / 1e6
-            var_dec += (self.parallax_err_mas / 1e3) ** 2 * (plx_dec / max(self.parallax_mas, 1e-9) * 1e3) ** 2 / 1e6
+        cov_ra_dec = 0.0
+        if plx_ok and self.parallax_err_mas:
+            # Both tangent-plane offsets depend on the same catalogue parallax.
+            fraction = self.parallax_err_mas / self.parallax_mas
+            east, north = plx_ra * fraction, plx_dec * fraction
+            var_ra += east ** 2
+            var_dec += north ** 2
+            cov_ra_dec = east * north
         return ExpectedPosition(
-            ra_deg=ra % 360.0, dec_deg=dec, cov_arcsec2=[[var_ra, 0.0], [0.0, var_dec]], mjd=mjd, epoch_jyear=mjd_to_jyear(mjd),
+            ra_deg=ra % 360.0, dec_deg=dec, cov_arcsec2=[[var_ra, cov_ra_dec], [cov_ra_dec, var_dec]], mjd=mjd, epoch_jyear=mjd_to_jyear(mjd),
             components={"reference_epoch_jyear": self.epoch_jyear, "dt_years": dt,
                         "proper_motion_shift_arcsec": [pmra * dt / 1e3, pmdec * dt / 1e3],
                         "parallax_shift_arcsec": [plx_ra, plx_dec], "radial_velocity": "assumed 0 (not available)"})
@@ -309,7 +314,10 @@ def _catwise_resolve(spec: TargetSpec, service: CachedService) -> ReferenceAstro
     base.ra_err_mas, base.dec_err_mas = (_f(r["sigra_pm"]) or 0.0) * 1e3, (_f(r["sigdec_pm"]) or 0.0) * 1e3
     par = _f(r["par_pm"])
     if par is not None and par > 0:
-        base.parallax_mas, base.parallax_err_mas = par * 1e3 if par < 5 else par, (_f(r["par_pmsig"]) or None)
+        # IRSA CatWISE column definitions specify arcsec for both par_pm and par_pmSig.
+        error = _f(r["par_pmsig"])
+        base.parallax_mas = par * 1e3
+        base.parallax_err_mas = error * 1e3 if error is not None and error > 0 else None
     base.magnitudes = {"W1_vega": _f(r["w1mpro_pm"]), "W1_err": _f(r["w1sigmpro_pm"]), "W2_vega": _f(r["w2mpro_pm"]),
                        "W2_err": _f(r["w2sigmpro_pm"])}
     base.pm_source = "CatWISE2020 catalogue (arcsec/yr converted to mas/yr)"

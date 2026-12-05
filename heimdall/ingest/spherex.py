@@ -144,7 +144,8 @@ class SpectralImage:
 
     def __init__(self, *, image, variance, flags, zodi, wcs, spectral_wcs, vocabulary: FlagVocabulary,
                  masks: FlagMasks, psf: PsfModel | None, meta: ImageMeta, origin: tuple[int, int] = (0, 0),
-                 cwave=None, cband=None, solid_angle_map=None) -> None:
+                 cwave=None, cband=None, solid_angle_map=None, qc: QcReport | None = None) -> None:
+        self.qc = qc if qc is not None else QcReport()
         self.image = image
         self.variance = variance
         self.flags = flags
@@ -561,7 +562,7 @@ def read_spherex_mef(path: Path | str, *, source_id: str, provenance: Provenance
 
     spectral_image = SpectralImage(image=image, variance=variance, flags=flags, zodi=zodi, wcs=celestial,
                                    spectral_wcs=spectral, vocabulary=vocabulary, masks=masks, psf=psf, meta=meta,
-                                   origin=(x0, y0), cwave=cwave, cband=cband, solid_angle_map=solid_angle_map)
+                                   origin=(x0, y0), cwave=cwave, cband=cband, solid_angle_map=solid_angle_map, qc=qc)
     if detector in DETECTOR_BANDS_UM:
         lam, _, src = spectral_image.wavelength_at((x0 + x1 - 1) / 2.0, (y0 + y1 - 1) / 2.0)
         lo, hi = DETECTOR_BANDS_UM[detector]

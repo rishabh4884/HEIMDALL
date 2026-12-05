@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from ..data_access.irsa_spherex import _release_rank
+from ..engine.skygeom import angular_separation_deg
 from .db import ServiceDB
 from .schemas import CURRENT_COLLECTIONS, SCOPE_CURRENT, SCOPE_SYNTHETIC, RegionSpec
 
@@ -22,9 +23,7 @@ def now_iso(dt: datetime | None = None) -> str:
 
 
 def sep_deg(ra1: float, dec1: float, ra2: float, dec2: float) -> float:
-    r1, d1, r2, d2 = map(math.radians, (ra1, dec1, ra2, dec2))
-    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(r2 - r1)
-    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+    return float(angular_separation_deg(ra1, dec1, ra2, dec2))
 
 
 def parse_polygon(text: str | None) -> list[tuple[float, float]]:
@@ -140,6 +139,8 @@ class Inventory:
     # -- reads (never touch the network) ---------------------------------------------------------
     def covering_sync(self, region: RegionSpec, scope: str = SCOPE_CURRENT):
         """The most recent completed sync whose cone, filters and collections include ``region``; None if the region is not indexed."""
+        # The worker receives the serialized cone. Compare at the same precision as the archive request.
+        region = RegionSpec.from_dict(region.to_dict())
         want_cols = set(region.collections or CURRENT_COLLECTIONS)
         # a truncated answer never certifies coverage; the declination prefilter keeps this cheap with many partition syncs
         for s in self.db.query("SELECT * FROM syncs WHERE scope=? AND truncated=0 AND dec - radius <= ? AND dec + radius >= ? "
