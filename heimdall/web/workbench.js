@@ -1,6 +1,7 @@
 import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
 import { renderChart } from "./charts.js";
+import { measurementWindow } from "./measurement-window.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
 import { JobTracker } from "./jobs.js";
@@ -39,6 +40,15 @@ const sky = new SkyMap($("sky"), onCamera, pick, $("map-tooltip"), (text) => {
 const twin = new TwinView($("twin"), client, announce);
 twin.onPair = (pair) => { state.twinPair = pair; syncUrl(false); };
 const jobs = new JobTracker({ client, onChange: () => { renderJobBadge(); if ($("dialog").open && $("dialog").dataset.kind === "jobs") renderJobsDialog(); } });
+
+const measurements = measurementWindow({
+  state, matches, changeChart, toggleTable,
+  act: el => el.dataset.action === "chart" ? changeChart(el.dataset.id) : runAction(el),
+  onBlocked: () => { $("window-status").textContent = "The browser blocked the window. Measurements are available here. Allow pop-ups for this workbench to open it separately."; },
+});
+
+function changeChart(kind) { state.chart = kind; renderVisuals(); }
+function toggleTable() { state.tableView = !state.tableView; renderVisuals(); }
 
 let cameraTimer;
 function onCamera(view) {
@@ -759,6 +769,7 @@ function renderVisuals() {
   $("chart-kind").value = state.chart;
   $("chart-table").setAttribute("aria-pressed", state.tableView);
   renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r));
+  measurements.refresh();
   const key = `${state.gen}|${state.doc?.investigation_id || state.doc?.run_id || ""}`;
   if (key !== twinKey && !state.loading) { twinKey = key; twin.setContext(twinContext()); }
   renderFilterSummary();
@@ -1169,8 +1180,12 @@ function bind() {
   });
   for (const id of ["detector", "release", "quality", "mjd-start", "mjd-end", "wave-start", "wave-end"]) $(id).addEventListener("change", updateFilter);
   $("clear-filters").onclick = () => runAction({ dataset: { action: "clear-filters" } });
-  $("chart-kind").onchange = () => { state.chart = $("chart-kind").value; renderVisuals(); };
-  $("chart-table").onclick = () => { state.tableView = !state.tableView; renderVisuals(); };
+  $("chart-kind").onchange = () => changeChart($("chart-kind").value);
+  $("open-measurements-window").onclick = () => {
+    $("window-status").textContent = "";
+    if (measurements.open()) openPanel("none");
+  };
+  $("chart-table").onclick = toggleTable;
   $("zoom-in").onclick = () => sky.zoom(.55);
   $("zoom-out").onclick = () => sky.zoom(1.8);
   $("focus-field").onclick = () => focusField();

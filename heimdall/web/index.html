@@ -146,7 +146,7 @@
         </section>
       </aside>
       <section class="inspector" id="inspector" tabindex="-1" aria-labelledby="record-title">
-    <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>
+        <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>
         <section class="page-heading" aria-labelledby="title">
       <div><h1 id="title">Explore the sky</h1><p id="subtitle">Explore SPHEREx observations and trace findings to their evidence.</p><div id="heading-chips" class="record-meta"></div></div>
     </section>
@@ -162,6 +162,7 @@
         <div class="chart-header"><div><h2 id="chart-heading"><svg><use href="#i-chart"></use></svg>Measurements</h2><p id="chart-subtitle">Select an investigation to inspect its data.</p></div>
           <div class="chart-switch"><select id="chart-kind" aria-label="Chart type"><option value="motion">Motion</option><option value="flux">Flux over time</option><option value="spectrum">Spectrum</option><option value="observations">Observations</option></select>
           <button id="chart-table" type="button" class="quiet" aria-pressed="false">Table</button></div></div>
+        <div class="window-actions"><button type="button" class="text-button" id="open-measurements-window">Open in separate window ↗</button><p id="window-status" class="compact" role="status"></p></div>
         <div id="chart"></div>
       </section>
       <section class="twin-panel" id="twin-panel" aria-labelledby="twin-heading">

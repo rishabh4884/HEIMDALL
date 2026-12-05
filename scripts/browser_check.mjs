@@ -46,8 +46,8 @@ async function connect() {
   };
 }
 const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
-async function evaluate(expr) {
-  const r = await send("Runtime.evaluate", { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true });
+async function evaluate(expr, userGesture = false) {
+  const r = await send("Runtime.evaluate", { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true, userGesture });
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
   return r.result.value;
 }
@@ -345,6 +345,41 @@ try {
     await waitFor(`document.querySelector("#record").textContent.includes("NOT_COMPARABLE")`);
     assert((await text("#record")).includes("No changes are computed"), "refused comparison shows changes");
     return "comparable + refused pair";
+  });
+  await check("native measurements window follows the sky and returns an exact observation selection", async () => {
+    await go("/?target=NASA-02");
+    await waitFor(`document.querySelector("#qa-title")`);
+    await click('button[data-panel="charts"]');
+    await evaluate(`
+      const realOpen = window.open.bind(window);
+      window.open = (...args) => (window.testMeasurements = realOpen(...args));
+      document.querySelector("#open-measurements-window").click();
+      window.open = realOpen;
+    `, true);
+    await waitFor(`window.testMeasurements?.document.querySelector(".chart-point.observed")`);
+    const id = await evaluate(`
+      const doc = window.testMeasurements.document;
+      doc.querySelector("#chart-table").click();
+      const observation = doc.querySelector('button[data-action="observation"]');
+      observation.click();
+      return observation.dataset.id;
+    `);
+    await waitFor(`new URLSearchParams(location.search).get("sel") === "observation:" + ${JSON.stringify(id)}`);
+    assert(await evaluate(`return document.querySelector("#record").textContent.includes(${JSON.stringify(id)})`), "sky did not inspect the exact observation");
+    await click('button[data-panel="objects"]');
+    await click('.library-item[data-id="NASA-01"]');
+    await waitFor(`window.testMeasurements.document.querySelector(".record-kind").textContent.includes("tinv:NASA-01")`);
+    await evaluate(`window.testMeasurements.close()`);
+    await click('button[data-panel="charts"]');
+    const blocked = await evaluate(`
+      const realOpen = window.open;
+      window.open = () => null;
+      document.querySelector("#open-measurements-window").click();
+      window.open = realOpen;
+      return document.querySelector("#window-status").textContent && document.querySelector("#chart").checkVisibility();
+    `);
+    assert(blocked, "blocked pop-up did not retain its inline instrument");
+    return id + " linked across windows; record switch and blocked-window fallback verified";
   });
   await check("limited result NASA-01 shown as a complete outcome", async () => {
     await go("/?target=NASA-01");
