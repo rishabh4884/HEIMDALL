@@ -1,4 +1,4 @@
-import { pinnedQuery, reviewFindings, savedPins, savePin } from "./deep-dive.js";
+import { firstReviewExposure, reportFinding, reviewScopes, pinnedQuery, reviewFindings, savedPins, savePin } from "./deep-dive.js";
 import { belongsToRegion, directoryMatch, outlineCamera } from "./directory.js";
 import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
@@ -11,7 +11,7 @@ import { allPlanes, exposurePlane, fractionalChannel, measurementMarks, planeInf
 import { buildEpochs, dwell, findEpoch, formatEpoch, gaps, positions } from "./timeline.js";
 import { TwinView } from "./twin.js";
 import { action, badge, details, empty, facts, finite, h, json, label, list, number, para, productFor, stack, svg, table, traceView } from "./records.js";
-import { answerPage, compareView, deeperPage, evidencePage, followupView, historyPage, jobView, rankingBenchmarkView, sensitivityView } from "./views.js";
+import { answerPage, compareView, exposureReviewView, deeperPage, evidencePage, followupView, historyPage, jobView, rankingBenchmarkView, sensitivityView } from "./views.js";
 
 const $ = (id) => document.getElementById(id);
 const client = new ApiClient();
@@ -84,8 +84,10 @@ function updateCompass() {
 
 // ---------------------------------------------------------------- URL and history
 function viewState() {
+  const report = state.reviewFocus?.report || (state.trace[state.traceIndex]?.kind === "exposure-review" ? state.trace[state.traceIndex].data : null);
   return { record: state.record, camera: sky.view, plane: state.plane, layers: state.layers, filters: state.filters, selection: state.selection,
-    frame: state.frame, tab: state.tab, chart: state.chart, axis: state.axis, tableView: state.tableView, compare: state.compare, twin: state.twinPair, separated: state.separated };
+    frame: state.frame, tab: state.tab, chart: state.chart, axis: state.axis, tableView: state.tableView, compare: state.compare, twin: state.twinPair,
+    review: report && reviewKey(report), separated: state.separated };
 }
 
 let viewRequest = 0, applyingView = 0;
@@ -98,7 +100,7 @@ function syncUrl(push) {
 
 addEventListener("popstate", () => applyUrl(parse(location.search), { fromHistory: true }));
 
-async function applyUrl(parsed, { initial = false, fromHistory = false } = {}) {
+async function applyUrl(parsed, { initial = false, fromHistory = false, report = null } = {}) {
   const request = ++viewRequest;
   applyingView = request;
   clearTimeout(cameraTimer);
@@ -130,6 +132,24 @@ async function applyUrl(parsed, { initial = false, fromHistory = false } = {}) {
     if (state.compare) openTrace("compare", `${state.compare.a}..${state.compare.b}`, { push: false, request: () => client.get("/compare", { params: state.compare }) });
     if (!parsed.record && initial && !parsed.camera) showAllSky();
     render();
+    if (parsed.review && !state.error && state.doc?.investigation_id === parsed.record?.id) {
+      const version = parsed.record.id;
+      try {
+        const automatic = parsed.review.startsWith("auto:");
+        report ??= await client.get(automatic ? `/investigations/${version}/exposure-review` : `/exposure-reviews/${parsed.review}`);
+        if (request !== viewRequest || state.doc?.investigation_id !== version) return false;
+        if (report.investigation_id !== version || reviewKey(report) !== parsed.review) throw new Error("The linked review belongs to a different investigation or method version.");
+        const flag = parsed.selection?.kind === "observation" && reportFinding(report, state.doc, parsed.selection.id);
+        if (flag && isVisible(state.selection)) {
+          openPanel("none");
+          showFinding(flag, report);
+          if (parsed.twin) openReviewPair(report, parsed.twin);
+        } else openReviewReport(report);
+      } catch (err) {
+        if (request !== viewRequest) return false;
+        notice(`Exposure review unavailable. ${describe(err).message}`, "error");
+      }
+    }
     if (state.selection && !isVisible(state.selection)) announce("The linked selection is hidden by the current filters.");
     return true;
   } finally {
@@ -545,8 +565,8 @@ function select(kind, id) {
   if (!isVisible(state.selection)) announce("Selected record is hidden by the current filters; see the filter notice.");
 }
 
-function openTrace(kind, id, { push = false, request = null } = {}) {
-  const item = { kind, id, returnTab: state.tab };
+function openTrace(kind, id, { push = false, request = null, data = null } = {}) {
+  const item = { kind, id, returnTab: state.tab, data };
   state.trace.splice(state.traceIndex + 1, Infinity, item);
   state.traceIndex = state.trace.length - 1;
   if (push) syncUrl(true);
@@ -747,7 +767,9 @@ function renderInspector() {
   $("trace-nav").hidden = !state.trace.length;
   $("trace-back").disabled = !active;
   $("trace-forward").disabled = state.traceIndex + 1 >= state.trace.length;
-  $("trace-label").textContent = active ? `${label(active.kind)} · ${active.id}` : "";
+  $("trace-label").textContent = active?.kind === "exposure-review"
+    ? (active.data.review_id ? `Requested review · ${reviewScopes[active.data.scope]}` : "Automatic exposure review")
+    : active ? `${label(active.kind)} · ${active.id}` : "";
   $("inspector-tabs").hidden = state.record?.kind === "constellation";
   for (const b of $("inspector-tabs").querySelectorAll("[data-tab]")) {
     b.setAttribute("aria-selected", b.dataset.tab === state.tab && !active);
@@ -767,6 +789,7 @@ function renderInspector() {
   }
   else if (active) {
     root.innerHTML = hidden + (active.kind === "compare" ? (active.data ? (active.data.error ? empty(active.data.error, true) : compareView(active.data)) : empty("Comparing…"))
+      : active.kind === "exposure-review" ? exposureReviewView(active.data, state.doc)
       : active.kind === "sensitivity" ? (active.data ? (active.data.error ? empty(active.data.error, true) : sensitivityView(active.data)) : empty("Calculating sensitivity…"))
       : active.kind === "followup" ? (active.data ? (active.data.error ? empty(active.data.error, true) : followupView(active.data)) : empty("Loading follow-up plan…"))
       : traceView(state, active));
@@ -780,6 +803,137 @@ function renderInspector() {
 function groupName(id) { return state.groups.find(g => g.id === id)?.name || id; }
 
 const diveEntries = new Map();
+const diveMarkup = new WeakMap();
+
+function updateDiveList(element, markup) {
+  // Asynchronous review results must leave focus and active drag gestures on unchanged rows.
+  if (diveMarkup.get(element) === markup) return;
+  const key = element.contains(document.activeElement) && document.activeElement.dataset.diveKey;
+  element.innerHTML = markup;
+  diveMarkup.set(element, markup);
+  if (key) element.querySelector(`[data-dive-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+
+let automaticReview = {};
+let reviewList = { rows: [], next: null };
+let listRevision = 0, launchRevision = 0;
+const inDive = () => document.querySelector(".workspace").dataset.panel === "deep-dive";
+
+function renderReviewShelf() {
+  const version = state.doc?.investigation_id;
+  const auto = automaticReview.id === version ? automaticReview : {};
+  const body = $("auto-review");
+  if (!version) updateDiveList(body, empty("Open a saved target to inspect its exposures."));
+  else if (auto.error) updateDiveList(body, empty(auto.error, true) + action("Retry inspection", "review-retry"));
+  else if (!auto.data) updateDiveList(body, empty("Inspecting the saved measurements…"));
+  else {
+    const report = auto.data, fit = report.image_fit, gap = report.motion_sampling;
+    const flagged = fit.ranked.filter(x => x.flagged).length;
+    const lines = [fit.ranked.length ? `${fit.ranked.length} of ${report.n_exposures} image fits compared with local stars · ${flagged} flagged.` :
+      `None of the ${report.n_exposures} exposures qualified for an image-fit comparison.`];
+    if (gap.to_obs) lines.push(`Longest gap in fitted motion: ${gap.gap_days.toFixed(1)} days.`);
+    const key = "auto:" + version;
+    diveEntries.set(key, { report });
+    const hasEvidence = firstReviewExposure(report);
+    updateDiveList(body, diveRow(key, hasEvidence ? "Inspect on the sky" : "Inspect coverage limits", lines.join(" "), report.target_name || version) +
+      (hasEvidence ? action("Read review report", "review-report") : ""));
+  }
+  const form = $("request-review");
+  form.hidden = !version;
+  form.querySelector("button").disabled = Boolean(state.reviewSubmitting);
+  const requested = reviewList.rows.map(row => {
+    diveEntries.set(row.review_id, { reportId: row.review_id });
+    return diveRow(row.review_id, row.target_name || row.investigation_id,
+      `${reviewScopes[row.scope]} · ${row.created_at.slice(0, 10)}`, row.investigation_id);
+  }).join("") || (reviewList.error ? "" : empty(reviewList.loading ? "Reading requested reviews…" : "No requested reviews saved on this server."));
+  updateDiveList($("requested-reviews"), requested + (reviewList.error ? empty(reviewList.error, true) + action("Retry review list", "review-retry") : ""));
+  $("more-reviews").hidden = !reviewList.next;
+  $("more-reviews").disabled = !!reviewList.loading;
+}
+
+async function inspectCurrent(force = false) {
+  const id = state.doc?.investigation_id;
+  if (!id || (!force && automaticReview.id === id)) return;
+  const pending = automaticReview = { id };
+  try { pending.data = await client.get(`/investigations/${id}/exposure-review`); }
+  catch (e) { pending.error = describe(e).message; }
+  if (automaticReview === pending && inDive() && state.doc?.investigation_id === id) renderReviewShelf();
+}
+
+async function pageReviews(more = false) {
+  const revision = ++listRevision;
+  const before = more ? reviewList.next : null;
+  reviewList.loading = true;
+  try {
+    const result = await client.get("/exposure-reviews", { params: before ? { before } : {} });
+    if (revision !== listRevision) return;
+    reviewList = { rows: more ? [...reviewList.rows, ...result.reviews] : result.reviews, next: result.next };
+  } catch (e) {
+    if (revision !== listRevision) return;
+    reviewList.loading = false;
+    reviewList.error = describe(e).message;
+  }
+  if (inDive()) renderReviewShelf();
+}
+
+function loadReviews(force = false) {
+  inspectCurrent(force);
+  pageReviews();
+}
+
+function openReviewReport(report) {
+  if (!report || report.investigation_id !== state.doc?.investigation_id) return;
+  openPanel("investigations");
+  openTrace("exposure-review", report.review_id || report.investigation_id, { data: report });
+  $("inspector").focus({ preventScroll: true });
+}
+
+function reviewKey(report) {
+  return report.review_id || `auto:${report.method_version}`;
+}
+
+function openReviewPair(report, pair) {
+  const available = new Set(twinContext().candidates.map(c => c.obs_id));
+  if (available.has(pair.a) && available.has(pair.b)) openPanel("twin");
+  else { openReviewReport(report); notice("An endpoint has no recorded image checksum. See the exposure records."); }
+}
+
+async function launchReview(ref, obsId = null, compare = false, reportOnly = false) {
+  const revision = ++launchRevision, gen = state.gen, sourceView = viewRequest;
+  const stillHere = () => revision === launchRevision && gen === state.gen && sourceView === viewRequest;
+  try {
+    const report = typeof ref === "string" ? await client.get(`/exposure-reviews/${ref}`) : ref;
+    if (!stillHere()) return;
+    const doc = report.investigation_id === state.doc?.investigation_id ? state.doc : await client.get(`/investigations/${report.investigation_id}`);
+    if (!stillHere()) return;
+    const obs = reportOnly ? null : (obsId || firstReviewExposure(report));
+    const flag = obs ? reportFinding(report, doc, obs) : null;
+    const view = flag ? parse(flagQuery(flag, doc)) : { record: { kind: "version", id: report.investigation_id }, tab: "deeper", camera: doc === state.doc ? sky.view : null };
+    view.review = reviewKey(report);
+    if (compare) view.twin = { a: report.motion_sampling.from_obs, b: report.motion_sampling.to_obs };
+    await restoreEntry({ query: serialize(view), sourceReport: report });
+  } catch (e) { if (stillHere()) notice(describe(e).message, "error"); }
+}
+
+function bindReviews() {
+  $("more-reviews").onclick = () => pageReviews(true);
+  $("finding-report").onclick = () => openReviewReport(state.reviewFocus?.report);
+  $("request-review").onsubmit = async e => {
+    e.preventDefault();
+    const version = state.doc?.investigation_id;
+    if (!version || state.reviewSubmitting) return;
+    const scope = e.target.elements.scope.value;
+    state.reviewSubmitting = version;
+    e.target.querySelector("button").disabled = true;
+    $("review-status").textContent = "Reviewing the saved exposures…";
+    try {
+      const result = await client.post(`/investigations/${version}/exposure-reviews`, { scope });
+      $("review-status").textContent = `${reviewScopes[scope]} saved for ${result.target_name || version}.`;
+      await pageReviews();
+    } catch (err) { $("review-status").textContent = describe(err).message; }
+    finally { state.reviewSubmitting = null; if (inDive()) renderDive(); }
+  };
+}
 
 function diveRow(key, title, detail, identity, saved = false) {
   return `<div class="dive-item"><button type="button" data-dive-key="${h(key)}" title="Open on the sky or drag to the map"><strong>${h(title)}</strong><span>${h(detail)}</span><small>${h(identity)}</small></button>${saved ? `<button type="button" class="text-button" data-forget="${h(key)}" aria-label="Remove saved view ${h(title)}">Remove</button>` : ""}</div>`;
@@ -790,23 +944,28 @@ function renderDive() {
   const doc = state.doc;
   const pinned = pinnedQuery(doc, viewState());
   $("save-view").querySelector("button").disabled = !pinned || state.loading;
+  renderReviewShelf();
+  inspectCurrent();
   $("dive-analysis").hidden = !doc;
   $("dive-sensitivity").hidden = !doc?.investigation_id;
   $("dive-subject").textContent = doc?.target?.name || doc?.run_id || "";
   const flags = reviewFindings(doc);
-  $("dive-findings").innerHTML = flags.map(flag => {
+  const flaggedRows = flags.map(flag => {
     const key = JSON.stringify([noteRecord(), flag.kind, flag.id]);
     diveEntries.set(key, { flag });
     return diveRow(key, flag.title, flag.detail, flag.id);
-  }).join("") || empty(doc ? "No review flags in this saved analysis." : "Open a target or field run to inspect its findings.");
+  });
+  const rest = flaggedRows.length > 3 ? details(`Show ${flaggedRows.length - 3} more flagged findings`, flaggedRows.slice(3).join("")) : "";
+  updateDiveList($("dive-findings"), flaggedRows.slice(0, 3).join("") + rest || empty(doc ? "No review flags in this saved analysis." : "Open a target or field run to inspect its findings."));
   try {
-    $("saved-views").innerHTML = savedPins(localStorage).map(pin => {
+    const saved = savedPins(localStorage).map(pin => {
       const v = parse(pin.query);
       const detail = [v.selection?.id, v.frame && `Epoch ${v.frame}`, `Plane ${v.plane || 2}`].filter(Boolean).join(" · ");
       diveEntries.set(pin.key, { pin });
       return diveRow(pin.key, pin.title, detail, v.record.id, true);
     }).join("") || empty("Views saved in this browser appear here.");
-  } catch { $("saved-views").innerHTML = empty("Browser storage is unavailable. Use Copy link to keep this view.", true); }
+    updateDiveList($("saved-views"), saved);
+  } catch { updateDiveList($("saved-views"), empty("Browser storage is unavailable. Use Copy link to keep this view.", true)); }
 }
 
 function clearFinding() {
@@ -839,20 +998,26 @@ function updateFindingBand() {
   $("finding-band").textContent = [measured, mosaic].filter(Boolean).join(" / ");
 }
 
-function flagQuery(flag) {
+function flagQuery(flag, doc = state.doc) {
   const view = viewState();
-  const epoch = flag.kind === "observation" ? buildEpochs(epochRows()).find(e => e.observations.some(o => o.obs_id === flag.id)) : null;
-  const centre = fieldCenter();
+  const epoch = flag.kind === "observation" ? buildEpochs(doc === state.doc ? epochRows() : list(doc.measurements)).find(e => e.observations.some(o => o.obs_id === flag.id)) : null;
+  const centre = doc === state.doc ? fieldCenter() : null;
   const camera = flag.camera || (centre ? { ra: centre.ra, dec: centre.dec, span: Math.max(.12, 2.5 * centre.radius) } : null);
   const plane = exposurePlane(flag.wavelength, flag.detector, state.wavelengths) ?? view.plane;
-  return pinnedQuery(state.doc, { ...view, plane, camera, filters: {}, layers: { ...view.layers, reference: true, coverage: true, detections: true, candidates: true },
+  return pinnedQuery(doc, { ...view, review: null, plane, camera, filters: {}, layers: { ...view.layers, reference: true, coverage: true, detections: true, candidates: true },
     selection: { kind: flag.kind, id: flag.id }, frame: epoch?.id, tab: "evidence", separated: false, compare: null, twin: null });
 }
 
 async function restoreDive(key) {
   const entry = diveEntries.get(key);
   if (!entry) return;
-  const query = entry.pin?.query || flagQuery(entry.flag);
+  ++launchRevision;
+  if (entry.reportId || entry.report) return launchReview(entry.report || entry.reportId);
+  return restoreEntry(entry);
+}
+
+async function restoreEntry(entry) {
+  const query = entry.query || entry.pin?.query || flagQuery(entry.flag);
   const parsed = parse(query);
   if (!parsed.record || parsed.problems.length) return notice("This view could not be opened.", "error");
   syncUrl(false);
@@ -860,26 +1025,35 @@ async function restoreDive(key) {
   const path = `${location.pathname}?${serialize(parsed)}`;
   if (location.pathname + location.search !== path) history.pushState({ heimdall: 1 }, "", path);
   openTray(null);
-  if (!await applyUrl(parsed, { fromHistory: true })) return;
+  if (!await applyUrl(parsed, { fromHistory: true, report: entry.sourceReport })) return;
   syncUrl(false);
   if (state.error) { openPanel("investigations"); return; }
+  if (parsed.review) {
+    if (state.reviewFocus && !parsed.twin) $("sky").focus({ preventScroll: true });
+    return true;
+  }
   openPanel("none");
   $("sky").focus({ preventScroll: true });
   const flag = entry.flag || reviewFindings(state.doc).find(f => f.kind === parsed.selection?.kind && f.id === parsed.selection.id);
-  if (flag) {
-    state.reviewFocus = { flag, frame: state.frame };
-    positionFinding();
-    updateFindingBand();
-    const image = $("finding-image");
-    const checksum = flag.kind === "observation" ? productFor(state, flag.id)?.sha256 : null;
-    image.hidden = !checksum;
-    image.dataset.id = checksum || "";
-    const box = $("finding-readout");
-    box.querySelector("strong").textContent = flag.title;
-    box.querySelector("span").textContent = flag.detail;
-    box.hidden = false;
-  }
-  announce(flag ? `${flag.title}. ${flag.detail}` : `Restored ${entry.pin.title}.`);
+  if (flag) showFinding(flag);
+  else announce(`Restored ${entry.pin?.title || "view"}.`);
+  return true;
+}
+
+function showFinding(flag, report = null) {
+  state.reviewFocus = { flag, frame: state.frame, report };
+  $("finding-report").hidden = !report;
+  positionFinding();
+  updateFindingBand();
+  const image = $("finding-image");
+  const checksum = flag.kind === "observation" ? productFor(state, flag.id)?.sha256 : null;
+  image.hidden = !checksum;
+  image.dataset.id = checksum || "";
+  const box = $("finding-readout");
+  box.querySelector("strong").textContent = flag.title;
+  box.querySelector("span").textContent = flag.detail;
+  box.hidden = false;
+  announce(`${flag.title}. ${flag.detail}`);
 }
 
 function openSensitivity(period, amplitude) {
@@ -918,15 +1092,17 @@ function bindDive() {
       $("dive-status").textContent = `Saved “${name}” in this browser.`;
     } catch (err) { $("dive-status").textContent = `View could not be saved. ${err.message}`; }
   };
+  bindReviews();
   $("dive-sensitivity").onclick = () => openSensitivity(30, 5);
   $("dive-analysis").onclick = () => { openPanel("investigations"); setTab("deeper"); };
   new ResizeObserver(positionFinding).observe($("sky"));
   $("finding-anchor").onclick = () => $("finding-evidence").click();
-  $("finding-dismiss").onclick = () => { clearFinding(); $("sky").focus(); };
+  $("finding-dismiss").onclick = () => { clearFinding(); syncUrl(false); $("sky").focus(); };
   $("finding-evidence").onclick = () => {
     clearFinding();
     openPanel("investigations");
     if (state.selection) openTrace(state.selection.kind, state.selection.id);
+    syncUrl(false);
     $("inspector").focus({ preventScroll: true });
   };
   panel.addEventListener("pointerdown", e => {
@@ -1036,7 +1212,7 @@ function setTab(tab) {
 function openPanel(panel) {
   const ws = document.querySelector(".workspace");
   ws.dataset.panel = panel;
-  if (panel === "deep-dive") renderDive();
+  if (panel === "deep-dive") { renderDive(); loadReviews(); }
   for (const b of document.querySelectorAll(".map-tools [data-panel]")) b.setAttribute("aria-expanded", b.dataset.panel === panel);
   twin.show(panel === "twin");
   if (panel === "charts") renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r));
@@ -1051,6 +1227,7 @@ function openTray(id) {
 }
 
 function closePanel() {
+  ++launchRevision;
   const active = document.querySelector(".map-tools [aria-expanded=true]");
   openPanel("none");
   (active || $("sky")).focus({ preventScroll: true });
@@ -1337,6 +1514,13 @@ function runAction(el) {
     case "lookup": return openTrace(kind, id, { request: () => client.get("/evidence/lookup", { params: id.length === 64 ? { sha256: id } : { obs_id: id } }) });
     case "manifest": return openTrace(kind, id, { request: () => client.get(`/manifests/${id}`) });
     case "ranking-benchmark": return showRankingBenchmark();
+    case "review-report": return launchReview(automaticReview.data, null, false, true);
+    case "review-retry": return loadReviews(true);
+    case "review-exposure": case "review-compare": {
+      const report = state.trace[state.traceIndex]?.data;
+      if (report?.investigation_id) return launchReview(report, id, kind === "review-compare");
+      return;
+    }
     case "system-status": return showSystem();
     case "preview": state.twinPair = null; return showPreview(id);
     case "followup": return openTrace(kind, id, { request: () => client.get(`/targets/${id}/followup`) });
@@ -1460,6 +1644,7 @@ function bind() {
   document.querySelector(".map-tools").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-panel]");
     if (b) {
+      ++launchRevision;
       openTray(null);
       openPanel(b.getAttribute("aria-expanded") === "true" ? "none" : b.dataset.panel);
     }

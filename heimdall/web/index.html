@@ -82,7 +82,15 @@
         <div class="map-stage" id="map-stage">
           <canvas id="sky" tabindex="0" role="application" aria-roledescription="interactive sky map" aria-label="Interactive ICRS sky map. Arrow keys pan, plus and minus zoom. Use the edge tools to inspect plotted records." aria-describedby="map-description"></canvas>
           <button id="finding-anchor" type="button" hidden></button>
-          <section id="finding-readout" aria-label="Active review finding" hidden><strong></strong><span></span><small id="finding-band"></small><button type="button" id="finding-evidence" class="text-button">Inspect evidence</button> <button type="button" id="finding-image" class="text-button" data-action="preview" hidden>View exposure image</button><button type="button" id="finding-dismiss" aria-label="Dismiss finding readout">×</button></section>
+          <section id="finding-readout" aria-label="Active review finding" hidden>
+            <strong></strong><span></span><small id="finding-band"></small>
+            <div class="finding-actions">
+              <button type="button" id="finding-evidence" class="text-button">Inspect evidence</button>
+              <button class="text-button" type="button" id="finding-report" hidden>Review report</button>
+              <button type="button" id="finding-image" class="text-button" data-action="preview" hidden>View exposure image</button>
+            </div>
+            <button type="button" id="finding-dismiss" aria-label="Dismiss finding readout">×</button>
+          </section>
           <div id="map-banner" class="map-banner" hidden></div>
           <div id="map-compass" class="compass" aria-hidden="true"><svg viewBox="-30 -30 60 60"><circle r="2.5" class="hub"/><line id="compass-n" x1="0" y1="0" x2="0" y2="-20"/><line id="compass-e" x1="0" y1="0" x2="-20" y2="0"/><text id="compass-nl" x="0" y="-23">N</text><text id="compass-el" x="-25" y="4">E</text></svg></div>
           <div id="scale-bar" class="scale-bar" aria-hidden="true"><i></i><span></span></div>
@@ -154,8 +162,14 @@
         <p class="compact">Drop a finding on the sky, or select it to open its evidence.</p>
         <h3>Flagged for review</h3>
         <div id="dive-findings"></div>
-        <button id="dive-analysis" type="button" class="text-button">Inspect analysis and hypotheses</button>
-        <button id="dive-sensitivity" type="button" class="text-button">Cadence sensitivity</button>
+        <div class="dive-tools"><button id="dive-analysis" type="button" class="text-button">Inspect analysis and hypotheses</button>
+          <button id="dive-sensitivity" type="button" class="text-button">Cadence sensitivity</button></div>
+        <section aria-labelledby="auto-review-title"><h3 id="auto-review-title">Automatic inspection</h3><div id="auto-review"></div></section>
+        <section aria-labelledby="request-review-title"><h3 id="request-review-title">Requested reviews</h3>
+          <form id="request-review"><label>Inspect <select name="scope"><option value="full">Image fits and motion sampling</option><option value="image_fit">Image fits</option><option value="motion_sampling">Motion sampling</option></select></label>
+          <button class="quiet" type="submit">Run review</button></form>
+          <p id="review-status" role="status" class="compact"></p><div id="requested-reviews"></div>
+          <button id="more-reviews" class="text-button" type="button" hidden>Load more reviews</button></section>
         <h3>Saved views</h3>
         <form id="save-view"><label for="view-name">View name</label><div><input id="view-name" maxlength="100" placeholder="Use current selection"><button type="submit" class="quiet">Save view</button></div></form>
         <p id="dive-status" role="status" class="compact"></p>

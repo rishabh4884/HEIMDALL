@@ -74,6 +74,23 @@ const click = (sel) => evaluate(`const el = document.querySelector(${JSON.string
 const text = (sel) => evaluate(`return document.querySelector(${JSON.stringify(sel)})?.textContent || ""`);
 const assert = (c, m) => { if (!c) throw new Error(m); };
 const KEYS = { Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, " ": 32 };
+
+async function dragToSky(selector) {
+  const { start, end } = await evaluate(`const item = document.querySelector(${JSON.stringify(selector)});
+    item.scrollIntoView({block: "center"});
+    const r = item.getBoundingClientRect(), sky = document.querySelector("#sky").getBoundingClientRect();
+    return {start: {x: r.x + r.width / 2, y: r.y + r.height / 2}, end: {x: sky.x + sky.width * .45, y: sky.y + sky.height * .50}}`);
+  const mouse = (type, point, buttons) => send("Input.dispatchMouseEvent", {type, ...point,
+    button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1});
+  await mouse("mouseMoved", start, 0);
+  await mouse("mousePressed", start, 1);
+  for (let i = 1; i <= 12; i++) {
+    await mouse("mouseMoved", {x: start.x + (end.x - start.x) * i / 12, y: start.y + (end.y - start.y) * i / 12}, 1);
+    await sleep(18);
+  }
+  await mouse("mouseReleased", end, 0);
+}
+
 async function press(key, shift = false) { // real keyboard input through the browser's input pipeline
   const base = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: KEYS[key], modifiers: shift ? 8 : 0 };
   await send("Input.dispatchKeyEvent", { type: "keyDown", ...base, ...(key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {}) });
@@ -179,16 +196,7 @@ try {
     const flag = "#dive-findings [data-dive-key]";
     await waitFor(`document.querySelector("${flag}")`);
     await shot("deep-dive-review");
-    const start = await evaluate(`const r=document.querySelector("${flag}").getBoundingClientRect(); return {x:r.x+r.width/2, y:r.y+r.height/2}`);
-    const end = { x: start.x - 530, y: start.y + 80 };
-    const mouse = (type, point, buttons) => send("Input.dispatchMouseEvent", { type, ...point, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
-    await mouse("mouseMoved", start, 0);
-    await mouse("mousePressed", start, 1);
-    for (let i = 1; i <= 12; i++) {
-      await mouse("mouseMoved", { x: start.x + (end.x-start.x)*i/12, y: start.y + (end.y-start.y)*i/12 }, 1);
-      await sleep(18);
-    }
-    await mouse("mouseReleased", end, 0);
+    await dragToSky(flag);
     await waitFor('!document.querySelector("#finding-readout").hidden && location.search.includes("frame=") && location.search.includes("version=")');
     assert((await text("#finding-readout")).includes("Motion fit"), "reason missing on the sky");
     await waitFor('document.querySelector("#finding-anchor").checkVisibility()');
@@ -629,6 +637,59 @@ try {
     await evaluate(`window.dispatchEvent(new KeyboardEvent("keydown", {key: "x"})); return true`);
     await waitFor(`document.querySelector("#notice").textContent.includes("Demonstration stopped")`);
     return "ok";
+  });
+  await check("automatic inspection links fit controls, the measured time gap and both endpoint images", async () => {
+    const initialPosts = posts.length;
+    await go("/?target=NASA-02");
+    await click('button[data-panel="deep-dive"]');
+    await waitFor('document.querySelector("#auto-review")?.textContent.includes("5 of 16")');
+    await dragToSky("#auto-review [data-dive-key]");
+    await waitFor('document.querySelector("#finding-readout").checkVisibility()');
+    assert((await text("#finding-readout")).includes("First fitted exposure after"), "automatic row lost its finding");
+    await click("#finding-report");
+    await waitFor('document.querySelector("#record .sampling-diagram")');
+    assert((await text("#record")).includes("Exposures without a comparison (11)"), "missing skipped fits");
+    assert((await text("#record")).includes("Gaia DR3 source"), "missing comparison stars");
+    assert((await text("#record")).includes("169.2 days"), "missing measured gap");
+    await shot("exposure-review-report");
+    const before = "2025W45_2A_0041_1D5", after = "2026W17_2A_0308_3D2";
+    await click(`#record button[data-action="review-exposure"][data-id="${before}"]`);
+    await waitFor('document.querySelector("#finding-readout").checkVisibility() && !document.querySelector("#finding-report").hidden');
+    assert((await text("#finding-readout")).includes("Last fitted exposure before"), "incorrect side of the gap");
+    const link = await evaluate('return location.pathname + location.search');
+    await go(link);
+    await waitFor('document.querySelector("#finding-readout").checkVisibility()');
+    assert((await text("#finding-readout")).includes("Last fitted exposure before"), "link lost the review");
+    await click("#finding-report");
+    await click('#record [data-action="review-compare"]');
+    await waitFor('document.querySelector(".workspace").dataset.panel === "twin"');
+    assert(await evaluate(`return document.querySelector('[name="twin-a"]').value === "${before}" && document.querySelector('[name="twin-b"]').value === "${after}"`), "the pair changed when loaded");
+    assert(posts.length === initialPosts, "automatic inspection issued a POST");
+  });
+  if (WRITES) await check("a requested review reopens across targets and reloads with its exact method and scope", async () => {
+    await go("/?target=NASA-02");
+    await click('button[data-panel="deep-dive"]');
+    await waitFor('document.querySelector("#request-review").checkVisibility()');
+    const submit = () => evaluate('const f=document.querySelector("#request-review"); f.elements.scope.value="motion_sampling"; f.requestSubmit();');
+    await submit();
+    await waitFor('document.querySelector("#review-status").textContent.includes("Motion sampling saved") && !document.querySelector("#request-review button").disabled');
+    const findHolder = '[...document.querySelectorAll("#requested-reviews [data-dive-key]")].find(b => b.textContent.includes("Epsilon Indi") && b.textContent.includes("Motion sampling"))';
+    const key = await evaluate(`return (${findHolder}).dataset.diveKey`);
+    await submit();
+    await waitFor('!document.querySelector("#request-review button").disabled');
+    await go("/?target=NASA-01");
+    await click('button[data-panel="deep-dive"]');
+    const holder = `#requested-reviews [data-dive-key="${key}"]`;
+    await waitFor(`document.querySelector(${JSON.stringify(holder)})`);
+    assert(await evaluate(`return document.querySelectorAll(${JSON.stringify(holder)}).length === 1`), "duplicate after retry");
+    await dragToSky(holder);
+    await waitFor('document.querySelector("#finding-readout").checkVisibility() && location.search.includes("NASA-02")');
+    const url = await evaluate('return location.pathname + location.search');
+    assert(new URL(url, BASE).searchParams.get("review") === key, "saved report identity missing");
+    await go(url);
+    await waitFor('document.querySelector("#finding-readout").checkVisibility()');
+    await click("#finding-report");
+    assert((await text("#record")).includes("Motion sampling") && !(await text("#record")).includes("Point-source image fits"), "wrong requested scope");
   });
   if (WRITES) await check("review notes: saved, labelled as human notes, persisted across reload", async () => {
     await go("/?target=NASA-02&tab=history");

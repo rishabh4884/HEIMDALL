@@ -1,6 +1,7 @@
 // Inspector pages: Quick answer -> Evidence -> Deeper dive -> History. They render backend records verbatim
 // (claim types, statuses, gates); nothing scientific is recomputed in the browser.
 import { action, badge, details, empty, facts, finite, group, h, json, label, list, number, obsAction, para, stack, table } from "./records.js";
+import { formatEpoch } from "./timeline.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -328,4 +329,43 @@ export function rankingBenchmarkView(result) {
     ${group("Noise shift", para(`The fraction above the training distance threshold was ${pct(drift.same_distribution.fraction_beyond_training_p99)} at the original noise level and ${pct(drift.doubled_systematics.fraction_beyond_training_p99)} after doubling the noise factor.`))}
     ${para("Validation on labelled astronomical observations is still outstanding.")}
     ${details("Benchmark parameters and full results", json(result))}`;
+}
+
+function samplingDiagram(gap, doc) {
+  const ids = new Set(list(doc?.measurements).map(m => m.obs_id));
+  const samples = list(doc?.analyses?.motion?.track).filter(p => finite(p.mjd) && ids.has(p.obs_id));
+  if (samples.length < 2 || gap.baseline_days <= 0) return "";
+  const first = samples.reduce((earliest, p) => Math.min(earliest, p.mjd), Infinity);
+  const x = t => (4 + 312 * (t - first) / gap.baseline_days).toFixed(2);
+  const ticks = samples.map(p => `<line x1="${x(p.mjd)}" x2="${x(p.mjd)}" y1="18" y2="29"><title>${h(p.obs_id)} · ${h(formatEpoch(p.mjd))}</title></line>`).join("");
+  return `<figure class="sampling-diagram"><svg viewBox="0 0 320 34" role="img" aria-label="Fitted exposure times with the largest gap highlighted">
+    <line class="sampling-axis" x1="4" x2="316" y1="24" y2="24"/>${ticks}
+    <path class="sampling-gap" d="M${x(gap.from_mjd)} 17 v-8 H${x(gap.to_mjd)} v8"/></svg>
+    <figcaption>Each tick marks a fitted exposure. The bracket spans ${number(gap.gap_days, 1)} days.</figcaption></figure>`;
+}
+
+export function exposureReviewView(report, doc) {
+  const fit = report.image_fit, gap = report.motion_sampling;
+  const skyButton = id => action(id, "review-exposure", id);
+  const origin = { REAL: "Survey data", SYNTHETIC: "Synthetic data" }[report.data_origin] || report.data_origin || "Origin unrecorded";
+  const output = [para(`${report.n_exposures} saved exposures · ${origin}`)];
+  if (gap) output.push(group("Motion sampling", gap.reason ? para(gap.reason) :
+    samplingDiagram(gap, doc) + para(`Largest gap in the ${gap.baseline_days.toFixed(1)}-day fitted track.`) +
+    stack([action("Show exposure before gap", "review-exposure", gap.from_obs, formatEpoch(gap.from_mjd)),
+      action("Show exposure after gap", "review-exposure", gap.to_obs, formatEpoch(gap.to_mjd)),
+      action("Compare endpoint images", "review-compare", gap.to_obs, "Inspect both FITS exposures on one sky grid")])));
+  if (fit) {
+    const flagged = fit.ranked.filter(x => x.flagged).length;
+    const summary = fit.ranked.length ? `${fit.ranked.length} exposures have matching controls. ${flagged} crossed the exploratory review threshold.`
+      : "No exposure qualified for a comparison. Expand the exposure list for the recorded reasons.";
+    output.push(group("Point-source image fits", para(summary) +
+      para("For each exposure, the model selects three Gaia stars closest in signal-to-noise within the same passband. It flags a target fit above all three controls and at least twice their median reduced χ².") +
+      para(fit.limitation) + fit.ranked.map(x => details(`${x.obs_id} · ${x.ratio.toFixed(2)}× control median${x.flagged ? " · flagged" : ""}`,
+        facts([["Target reduced χ²", number(x.target_chi2_red, 3)], ["Target signal-to-noise", number(x.target_snr)], ["Eligible comparison stars", x.n_matched]]) +
+        table(["Gaia DR3 source", "Signal-to-noise", "Wavelength (µm)", "Reduced χ²"], x.controls.map(c => [h(c.gaia_source_id), number(c.snr), number(c.wavelength_um, 4), number(c.chi2_red, 3)])) +
+        action("Show this exposure on the sky", "review-exposure", x.obs_id))).join("") +
+      (fit.skipped.length ? details(`Exposures without a comparison (${fit.skipped.length})`, table(["Exposure", "Reason"], fit.skipped.map(x => [skyButton(x.obs_id), h(x.reason)]))) : "")));
+  }
+  output.push(details("Method and source record", json({ version: report.method_version, investigation: report.investigation_id, scope: report.scope, review: report.review_id })));
+  return output.join("");
 }

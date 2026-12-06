@@ -84,3 +84,29 @@ export function savePin(storage, title, query) {
   if (savedPins(storage).some(p => p.query === query && p.title === title)) return;
   storage.setItem(PREFIX + crypto.randomUUID(), JSON.stringify(pin));
 }
+
+export const reviewScopes = { full: "Full exposure review", image_fit: "Image fits", motion_sampling: "Motion sampling" };
+
+export function reportFinding(report, doc, obsId) {
+  if (!doc || report.investigation_id !== doc.investigation_id) return null;
+  const m = rows(doc.measurements).find(x => x.obs_id === obsId);
+  if (!m) return null;
+  const fit = rows(report.image_fit?.ranked).find(x => x.obs_id === obsId);
+  const gap = report.motion_sampling;
+  const inGap = gap?.from_obs === obsId || gap?.to_obs === obsId;
+  const skipped = rows(report.image_fit?.skipped).find(x => x.obs_id === obsId);
+  if (!fit && !inGap && !skipped) return null;
+  const expected = cameraAt(m.expected, .12);
+  const detail = [];
+  if (fit) detail.push(`Reduced χ² ${fit.target_chi2_red.toFixed(2)} for the target and ${fit.control_median_chi2_red.toFixed(2)} for the median of three comparison stars. ${fit.flagged ? "Meets the review criteria." : "No flag from this comparison."}`);
+  if (inGap) detail.push(`${gap.from_obs === obsId ? "Last fitted exposure before" : "First fitted exposure after"} the ${gap.gap_days.toFixed(1)}-day gap in the motion track.`);
+  if (skipped) detail.push(skipped.reason + ".");
+  return { kind: "observation", id: obsId, title: inGap ? "Motion-track gap" : fit ? "Point-source fit review" : "Image-fit comparison unavailable",
+    detail: detail.join(" "), camera: expected, detector: m.detector, wavelength: m.wavelength_um,
+    anchor: expected ? { ra: expected.ra, dec: expected.dec, label: "Predicted target position" } : null };
+}
+
+export function firstReviewExposure(report) {
+  const fit = rows(report.image_fit?.ranked);
+  return fit.find(x => x.flagged)?.obs_id || report.motion_sampling?.to_obs || fit[0]?.obs_id || null;
+}

@@ -64,6 +64,16 @@ In **Deep Dive → Inspect analysis and hypotheses → Spatial**, the Gaia field
 
 A flagged exposure with propagated astrometry gets a **Predicted target position** marker. The marker follows sky coordinates during pan and zoom and opens the exposure evidence. A field candidate uses its recorded candidate position. When the exposure wavelength matches a usable nominal channel on the same detector, the workbench selects that survey mosaic plane. The readout gives the calibrated exposure wavelength and the nominal display wavelength separately. Use **View exposure image** to inspect the original checksum-matched FITS pixels when cached. Restoring a named view preserves the plane you saved.
 
+### Automatic inspection and requested reviews
+
+Open **Deep Dive** on a saved target to inspect its image fits and the timing of its fitted motion track. **Read review report** shows all comparisons, exclusions and the longest gap. Choose or drag **Inspect on the sky** for the highest-ranked flagged fit. If there are no flagged fits, it opens the later gap endpoint, then falls back to the highest-ranked available fit. A review with no usable exposures opens its report.
+
+**Image fits.** For each exposure the engine finds Gaia controls with signal-to-noise of at least three, within a factor of three of the target, and a wavelength difference within half the narrower bandwidth. It selects the three nearest in log signal-to-noise. The target is flagged for inspection if its reduced χ² is at least twice their median and exceeds all three individual values. Expand any ranked exposure to inspect the actual source IDs and fits. Lower-ranked exposures remain accessible. A missing match has its own reason. This comparison can identify a poor point-source fit. Its threshold is exploratory and gives no probability of astrophysical variability.
+
+**Motion sampling.** The bracket in the timeline marks the longest interval between exposures used in the saved motion fit. Select the before or after exposure for its recorded time and wavelength, or **Compare endpoint images** to align the two specific products. Difference imaging uses the existing comparability checks. A gap describes sampling of the fitted track and can include visits excluded from that fit.
+
+**Requested reviews.** Pick image fits, motion sampling, or both, and choose **Run review**. The server saves the result with its investigation version, scope and method. Repeating the same request retrieves that result. Select or drag its row from any target to restore the evidence. A copied link or named view retains the review identity. Automatic inspection reads the saved measurements without adding a server record.
+
 ### Cadence sensitivity
 
 Choose **Deep Dive → Cadence sensitivity** on a saved target. Enter a trial period in days and a sinusoidal semi-amplitude as a percentage of the series mean flux. Each passband uses its own exposure times and saved flux errors. The table shows the modelled probability that a constant-flux test would reject at a 1% per-series false-alarm level. The mean and range summarize 128 evenly spaced starting phases. Expand a series to see its source exposures or the reason it could not be assessed.

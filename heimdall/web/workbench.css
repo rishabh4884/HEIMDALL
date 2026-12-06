@@ -496,3 +496,15 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 #finding-anchor[data-left=true]::after { left: calc(100% + 17px); right: auto; }
 #finding-band { display: block; font: .72rem var(--mono); color: var(--muted); margin-top: 4px; }
 #finding-band:empty { display: none; }
+
+#request-review { display: flex; align-items: end; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+#request-review label { display: grid; gap: 3px; flex: 1; min-width: 140px; font-size: .8rem; color: var(--muted); }
+#review-status:empty { display: none; }
+.sampling-diagram { margin: 8px 0; }
+.sampling-diagram svg { display: block; width: 100%; height: auto; }
+.sampling-diagram line { stroke: var(--ink); stroke-width: 1.5; }
+.sampling-diagram .sampling-axis { stroke: var(--muted); stroke-width: .6; }
+.sampling-gap { fill: none; stroke: var(--accent); stroke-width: 2; }
+.dive-tools, .finding-actions { display: flex; flex-wrap: wrap; column-gap: 14px; row-gap: 6px; margin-top: 8px; }
+.finding-actions .text-button { min-height: 24px; }
+.sampling-diagram figcaption { font-size: .78rem; color: var(--muted); }

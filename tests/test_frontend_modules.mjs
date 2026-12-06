@@ -235,3 +235,31 @@ test("an exposure selects a nominal display plane only inside its detector and o
   assert.equal(exposurePlane(1.80, 2, wavelengths), null);
   assert.equal(exposurePlane(1.18, 2, []), null);
 });
+
+test("review links retain pinned version, origin and scope without accepting unrelated records", () => {
+  const record = { kind: "version", id: "tinv:NASA-02:deadbeef" };
+  for (const review of ["auto:exposure-review/1", "review:0123456789abcdef01234567"]) {
+    assert.equal(parse(serialize({ record, review })).review, review);
+    assert.equal(parse(serialize({ record: { kind: "target", id: "NASA-02" }, review })).review, undefined);
+    assert.ok(parse(`target=NASA-02&review=${review}`).problems.length);
+  }
+  assert.ok(parse("version=tinv:NASA-02:deadbeef&review=unknown").problems.length);
+});
+
+test("opening a review prioritises flagged fits, then gap evidence, then measured fits", async () => {
+  const { firstReviewExposure, reportFinding } = await import("../heimdall/web/deep-dive.js");
+  const doc = { investigation_id: "A", measurements: [{obs_id: "B", expected: {ra_deg: 0, dec_deg: 1}}, {obs_id: "D"}] };
+  const fit = { obs_id: "B", target_chi2_red: 6, control_median_chi2_red: 2, flagged: true };
+  const report = { investigation_id: "A", image_fit: { ranked: [fit], skipped: [{obs_id: "D", reason: "Insufficient controls"}] },
+    motion_sampling: { from_obs: "B", to_obs: "C", gap_days: 8 } };
+  assert.equal(firstReviewExposure(report), "B");
+  fit.flagged = false;
+  assert.equal(firstReviewExposure(report), "C");
+  assert.equal(reportFinding(report, doc, "B").anchor.ra, 0);
+  assert.match(reportFinding(report, doc, "B").detail, /before the 8\.0-day gap/);
+  assert.equal(reportFinding(report, {...doc, investigation_id: "old"}, "B"), null);
+  assert.match(reportFinding(report, doc, "D").detail, /Insufficient controls/);
+  delete report.motion_sampling;
+  assert.equal(firstReviewExposure(report), "B");
+  assert.equal(firstReviewExposure({}), null);
+});

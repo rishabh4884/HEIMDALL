@@ -15,6 +15,7 @@ export const PATTERNS = {
   manifest: /^man:[0-9a-f]{8,64}$/,
   sha256: /^[0-9a-f]{64}$/,
   job: /^job:[a-z_]+:[0-9a-f]{12}$/,
+  review: /^(review:[a-f0-9]{24}|auto:exposure-review\/[1-9]\d{0,3})$/,
 };
 export const SELECTION_KINDS = ["observation", "product", "candidate", "source", "detection", "claim", "evidence", "reference", "manifest"];
 const CHARTS = ["motion", "flux", "spectrum", "observations"];
@@ -89,6 +90,7 @@ export function serialize(view) {
   if (view.axis === 1) p.set("axis", "north");
   if (view.tableView) p.set("table", "1");
   if (view.frame) p.set("frame", view.frame);
+  if (r?.kind === "version" && PATTERNS.review.test(view.review)) p.set("review", view.review);
   if (view.tab && view.tab !== "answer") p.set("tab", view.tab);
   if (view.compare?.a && view.compare?.b) p.set("cmp", `${view.compare.a}..${view.compare.b}`);
   if (view.twin?.a && view.twin?.b) p.set("twin", `${view.twin.a},${view.twin.b}`);
@@ -157,6 +159,11 @@ export function parse(search) {
   }
   if (p.has("tab")) {
     if (TABS.includes(p.get("tab"))) out.tab = p.get("tab"); else bad("The tab", p.get("tab"));
+  }
+  if (p.has("review")) {
+    const id = p.get("review");
+    if (out.record?.kind === "version" && PATTERNS.review.test(id)) out.review = id;
+    else bad("The version-linked exposure review", id);
   }
   if (p.has("cmp")) {
     const [a, b] = p.get("cmp").split("..");
