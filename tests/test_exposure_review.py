@@ -2,10 +2,17 @@ import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
+from heimdall.config import load_settings
+from heimdall.context import CachedService
+from heimdall.context.gaia import COLUMNS, GAIA_ENDPOINTS, GaiaCatalogue, parse_stars
 from heimdall.dataservice.db import ServiceDB
+from heimdall.targets.control_positions import control_positions
 from heimdall.targets.exposure_review import review, save_review
+from heimdall.targets.measure import reference_from_star
 
 
 def exposure(obs, mjd):
@@ -21,6 +28,32 @@ def snapshot():
 
 
 class ExposureReviewTests(unittest.TestCase):
+    def test_control_positions_only_use_recorded_epoch_or_exact_cached_field(self):
+        doc = snapshot()
+        doc.update(data_origin="REAL", field_catalogue={"status": "COMPLETED", "service": GAIA_ENDPOINTS[1][0], "g_max": 17},
+                   cutout={"center_ra_deg": 10, "center_dec_deg": 0, "size_deg": .1})
+        m = doc["measurements"][0]
+        m["control_fluxes"][0]["fit_position"] = {"ra_deg": 0, "dec_deg": 0, "mjd": m["mjd"]}
+        m["control_fluxes"][2]["fit_position"] = {"ra_deg": 14, "dec_deg": 1, "mjd": m["mjd"] + 1}
+        csv = ",".join(COLUMNS) + "\n11,10,0,1,1,800,10,1,1,2,1,14,2016\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = replace(load_settings(), cache_dir=Path(tmp))
+            cache = CachedService("gaia", settings)
+            with patch.object(cache, "fetch") as fetch:
+                fetch.return_value.status = "FAILED"
+                GaiaCatalogue(cache, GAIA_ENDPOINTS[1]).cone(10, 0, .075, 17)
+                url, body = fetch.call_args.args
+            cache.cache.put(url + "?" + body.decode(), csv.encode())
+            with patch("heimdall.context.HttpClient.request", side_effect=AssertionError("network access")):
+                points = control_positions(doc, m, settings)["positions"]
+                self.assertEqual([p["gaia_source_id"] for p in points], ["10", "11"])
+                self.assertEqual(points[0]["ra_deg"], 0)
+                expected = reference_from_star(parse_stars(csv)[0]).at_mjd(m["mjd"])
+                self.assertAlmostEqual(points[1]["ra_deg"], expected.ra_deg)
+                self.assertIn("cached", points[1]["origin"])
+                doc["cutout"]["center_ra_deg"] += 1
+                self.assertEqual(control_positions(doc, m, settings)["positions"], points[:1])
+
     def test_prediction_uses_independent_stars_in_the_same_band_and_exposure(self):
         doc = snapshot()
         row = doc["measurements"][0]

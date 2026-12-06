@@ -295,6 +295,15 @@ class Api:
             if p[2] == "exposure-review":
                 from .targets.exposure_review import review
                 return 200, review(doc)
+            if p[2] == "control-positions":
+                from .targets.control_positions import control_positions
+                obs = query.get("obs_id", [""])[0]
+                if not obs:
+                    raise ApiError(400, "INPUT_INVALID", "Select an exposure in the saved investigation.")
+                exposure = next((m for m in doc.get("measurements") or [] if m.get("obs_id") == obs), None)
+                if exposure is None:
+                    raise ApiError(404, "NOT_FOUND", "This investigation has no exposure with the selected ID.")
+                return 200, control_positions(doc, exposure, self.engine.settings)
             if p[2] == "sensitivity":
                 from .targets.sensitivity import sensitivity
                 return 200, sensitivity(doc, _num(query, "period_days", 0.01, 36525, 30),

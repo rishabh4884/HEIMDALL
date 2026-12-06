@@ -229,6 +229,7 @@ def measure_image(img: SpectralImage, target: ReferenceAstrometry, controls: lis
         cf = forced_photometry(an, ce.ra_deg, ce.dec_deg, cfg)
         if cf.status == "MEASURED" and cf.snr is not None and cf.snr >= 3.0 and not any(f in SATURATION_FLAGS for f in cf.peak_flags + cf.footprint_warning_flags):
             control_fluxes.append({"gaia_source_id": s.source_id, "g_mag": s.g_mag, "flux_ujy": cf.flux_ujy, "flux_sigma_ujy": cf.flux_sigma_ujy,
+                                   "fit_position": {"ra_deg": ce.ra_deg, "dec_deg": ce.dec_deg, "mjd": meta.mjd_avg},
                                    "snr": cf.snr, "wavelength_um": cf.wavelength_um, "bandwidth_um": cf.bandwidth_um, "chi2_red": cf.chi2_red})
         cm = _measure_centroid(an, ce.ra_deg, ce.dec_deg, cfg)
         if cm is None or cm.fit_status != "CONVERGED" or cm.snr < CONTROL_MIN_SNR or cm.masked_fraction > cfg.detection.max_masked_fraction:

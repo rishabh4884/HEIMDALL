@@ -460,6 +460,9 @@ class MeasurementTests(unittest.TestCase):
         self.assertGreaterEqual(len(controls), 3)
         raw = measure_image(img, self.target_ref(shift), [], [], self.cfg)
         corrected = measure_image(img, self.target_ref(shift), controls, shifted, self.cfg)
+        self.assertTrue(corrected.control_fluxes)
+        for fit in corrected.control_fluxes:
+            self.assertEqual(fit["fit_position"]["mjd"], corrected.mjd)
         self.assertGreater(math.hypot(*raw.corrected_offset_arcsec), 2.4)
         self.assertEqual(corrected.registration["status"], "ESTIMATED")
         self.assertLess(math.hypot(*corrected.corrected_offset_arcsec), 0.8)
