@@ -289,14 +289,12 @@ class Api:
                 from .targets.claims import build_claims
                 return 200, build_claims(self._read_json(self.targets_dir / tid / "latest.json", f"no saved investigation for {tid}"))
         if route == ("GET", "investigations") and len(p) in (2, 3):
-            m = RE_INV.match(p[1])
-            if not m:
-                raise ApiError(400, "INPUT_INVALID", "investigation id must look like tinv:<target>:<8 hex>")
-            doc = self._read_json(self.targets_dir / m.group(1) / f"{m.group(2)}.json", f"no saved investigation {p[1]}")
-            if doc.get("investigation_id") != p[1]:
-                raise ApiError(404, "NOT_FOUND", f"no saved investigation {p[1]}")
+            doc = self.investigation_snapshot(p[1])
             if len(p) == 2:
                 return 200, doc
+            if p[2] == "exposure-review":
+                from .targets.exposure_review import review
+                return 200, review(doc)
             if p[2] == "sensitivity":
                 from .targets.sensitivity import sensitivity
                 return 200, sensitivity(doc, _num(query, "period_days", 0.01, 36525, 30),
@@ -309,11 +307,30 @@ class Api:
                 return 200, build_patterns(doc)
             if p[2] == "report":
                 from .report import build_report, render_markdown
-                rep = build_report(doc, self.versions(m.group(1))["versions"])
+                rep = build_report(doc, self.versions(p[1].split(":")[1])["versions"])
                 fmt = query.get("format", ["json"])[0]
                 if fmt not in ("json", "md"):
                     raise ApiError(400, "INPUT_INVALID", "format must be json or md")
                 return 200, rep if fmt == "json" else {"markdown": render_markdown(rep)}
+        if route == ("POST", "investigations") and len(p) == 3 and p[2] == "exposure-reviews":
+            from .targets.exposure_review import SCOPES, save_review
+            if not isinstance(body, dict) or set(body) != {"scope"} or body["scope"] not in SCOPES:
+                raise ApiError(400, "INPUT_INVALID", "Choose full, image_fit or motion_sampling.")
+            result, created = save_review(self.svc.db, self.investigation_snapshot(p[1]), body["scope"])
+            return 201 if created else 200, result
+        if route == ("GET", "exposure-reviews"):
+            if len(p) == 1:
+                before = query.get("before", [""])[0]
+                if before and not re.fullmatch(r"[1-9][0-9]{0,17}", before):
+                    raise ApiError(400, "INPUT_INVALID", "Invalid review list cursor")
+                rows = self.svc.db.query("""SELECT rowid AS cursor,review_id,investigation_id,target_name,scope,created_at FROM exposure_reviews
+                                            WHERE rowid < ? ORDER BY rowid DESC LIMIT 21""", (int(before) if before else 2**63 - 1,))
+                return 200, {"reviews": [dict(r) for r in rows[:20]], "next": rows[19]["cursor"] if len(rows) > 20 else None}
+            if len(p) == 2 and re.fullmatch(r"review:[0-9a-f]{24}", p[1]):
+                row = self.svc.db.one("SELECT result FROM exposure_reviews WHERE review_id=?", (p[1],))
+                if row:
+                    return 200, json.loads(row["result"])
+                raise ApiError(404, "NOT_FOUND", "No saved exposure review with this identifier")
         if route == ("POST", "investigations") and len(p) == 1:
             return self.submit(body or {})
         if route == ("POST", "runs") and len(p) == 1:
@@ -364,6 +381,15 @@ class Api:
         raise ApiError(404, "NOT_FOUND", f"no route for {method} {path}")
 
     # -- handlers --------------------------------------------------------------------------------------------
+    def investigation_snapshot(self, identifier):
+        m = RE_INV.fullmatch(identifier)
+        if not m:
+            raise ApiError(400, "INPUT_INVALID", "Invalid investigation version identifier")
+        doc = self._read_json(self.targets_dir / m.group(1) / f"{m.group(2)}.json", f"no saved investigation {identifier}")
+        if doc.get("investigation_id") != identifier:
+            raise ApiError(404, "NOT_FOUND", f"no saved investigation {identifier}")
+        return doc
+
     def health(self) -> dict:
         from .dataservice.schemas import STATUS_SCHEMA
         return {"schema": HTTP_SCHEMA, "software_version": __version__, "result_schema": "heimdall.target_investigation/1.0",

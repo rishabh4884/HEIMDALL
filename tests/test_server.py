@@ -205,6 +205,23 @@ if __name__ == "__main__":
 
 
 class ScientistApiTests(ApiTests):
+    def test_exposure_review_routes_freeze_and_page_requests(self):
+        d = self.api.targets_dir / "NASA-02"
+        d.mkdir(parents=True, exist_ok=True)
+        inv = "tinv:NASA-02:abcd1234"
+        (d / "abcd1234.json").write_text(json.dumps({"investigation_id": inv, "target": {"name": "Epsilon Indi B"}}))
+        path = f"/api/v1/investigations/{inv}/exposure-review"
+        self.assertEqual(self.call("GET", path)[1]["n_exposures"], 0)
+        self.assertEqual(self.call("GET", "/api/v1/exposure-reviews")[1]["reviews"], [])
+        status, full = self.call("POST", path+"s", body={"scope": "full"})
+        self.assertEqual(status, 201)
+        self.assertEqual(self.call("POST", path+"s", body={"scope": "full"}), (200, full))
+        result = self.call("GET", "/api/v1/exposure-reviews")[1]["reviews"][0]
+        self.assertEqual(result["investigation_id"], inv)
+        self.assertEqual(self.call("GET", "/api/v1/exposure-reviews/" + result["review_id"])[1], full)
+        self.assertEqual(self.call("GET", "/api/v1/exposure-reviews", {"before": [str(result["cursor"])]})[1]["reviews"], [])
+        self.assertEqual(self.err("POST", path+"s", body={"scope": "other"}).status, 400)
+
     def _save(self, tid, h, **over):
         d = Path(self.engine.settings.state_dir) / "targets" / tid
         d.mkdir(parents=True, exist_ok=True)

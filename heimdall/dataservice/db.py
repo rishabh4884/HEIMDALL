@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS route_events(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, route TEXT NOT NULL, ok INTEGER NOT NULL, error_class TEXT, latency_s REAL);
 CREATE TABLE IF NOT EXISTS investigation_results(
   key TEXT PRIMARY KEY, investigation_id TEXT NOT NULL, saved_to TEXT NOT NULL, manifest_id TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS exposure_reviews(
+  review_id TEXT PRIMARY KEY, investigation_id TEXT NOT NULL, target_name TEXT, scope TEXT NOT NULL,
+  created_at TEXT NOT NULL, result TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters(name TEXT PRIMARY KEY, value REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS allsky_partitions(
   partition_id TEXT PRIMARY KEY, domain TEXT NOT NULL, level INTEGER NOT NULL, parent TEXT,
