@@ -310,3 +310,22 @@ export function sensitivityView(data) {
       (s.reason ? para(s.reason) : facts([["Reference flux", `${number(s.reference_flux_ujy)} µJy`], ["Model semi-amplitude", `${number(s.semi_amplitude_ujy)} µJy`], ["Comparability", s.comparability]])) +
       stack(list(s.obs_ids).filter(Boolean).map(id => obsAction(id))))).join("")}`;
 }
+
+export function rankingBenchmarkView(result) {
+  const pct = p => `${(100 * p).toFixed(1)}%`;
+  const test = result.design;
+  const falseAlarms = result.false_positive_rate_heldout;
+  const drift = result.drift_check_example;
+  const rows = result.strata.map(r => [h(label(r.shape)), pct(r.fractional_amplitude),
+    pct(r.robust_outlier.fraction), pct(r.chi2_scaled.fraction), String(r.paired.model_only),
+    String(r.paired.baseline_only), r.paired.holm_p.toPrecision(3)]);
+  return `<p><strong>Simulated light curves</strong> · ${h(test.n_epochs)} epochs per series, ${h(test.n_eval_per_stratum)} injections per setting.</p>
+    ${para(result.adopt_robust_outlier_into_scoring ? "The model met the simulated recovery criterion." : "The experimental nearest-neighbour ranker did not meet the simulated recovery criterion. The workbench uses the chi-square rule.")}
+    ${facts([["False alarms on held-out constant sources · ML", pct(falseAlarms.robust_outlier.fraction)],
+      ["False alarms on held-out constant sources · chi-square", pct(falseAlarms.chi2_scaled.fraction)]])}
+    ${table(["Shape", "Amplitude", "ML recovery", "χ² recovery", "ML only", "χ² only", "Adjusted p"], rows)}
+    <p class="compact">The two “only” columns count injections recovered by one method alone. The paired exact test uses these counts. Holm adjustment covers all tested signal settings.</p>
+    ${group("Noise shift", para(`The fraction above the training distance threshold was ${pct(drift.same_distribution.fraction_beyond_training_p99)} at the original noise level and ${pct(drift.doubled_systematics.fraction_beyond_training_p99)} after doubling the noise factor.`))}
+    ${para("Validation on labelled astronomical observations is still outstanding.")}
+    ${details("Benchmark parameters and full results", json(result))}`;
+}

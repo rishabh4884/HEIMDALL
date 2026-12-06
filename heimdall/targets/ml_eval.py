@@ -27,7 +27,11 @@ improvement is positive). No threshold is tuned to produce an outcome.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
+from scipy.spatial import cKDTree
+from scipy.stats import binomtest
 
 from ..engine.stats import mad_std, wilson_interval
 
@@ -71,20 +75,35 @@ class RobustOutlier:
         self.med = np.median(x, axis=0)
         self.scale = np.array([max(mad_std(x[:, j]), 1e-9) for j in range(x.shape[1])])
         self.train = (x - self.med) / self.scale
+        if len(self.train) <= K_NEIGHBOURS:
+            raise ValueError(f"At least {K_NEIGHBOURS + 1} training controls are needed for leave-one-out calibration")
+        self.tree = cKDTree(self.train)
+        # An indexed training point supplies one of its own zero distances. Ask for one extra
+        # neighbour so each training score uses the same number of other controls as a new point.
+        distances, _ = self.tree.query(self.train, k=[K_NEIGHBOURS + 1])
+        self.training_p99 = float(np.quantile(distances[:, 0], .99))
         return self
 
     def score(self, x: np.ndarray) -> np.ndarray:
         z = (x - self.med) / self.scale
-        d = np.sqrt(((z[:, None, :] - self.train[None, :, :]) ** 2).sum(axis=2))
-        d.sort(axis=1)
-        return d[:, K_NEIGHBOURS - 1]
+        distances, _ = self.tree.query(z, k=[K_NEIGHBOURS])
+        return distances[:, 0]
 
     def drift(self, x: np.ndarray) -> dict:
-        """Out-of-distribution check for new data: fraction of points whose score exceeds the training 99th percentile."""
-        s = self.score(x)
-        ref = np.sort(self.score(self.train * self.scale + self.med))
-        lim = float(ref[int(0.99 * (len(ref) - 1))])
-        return {"fraction_beyond_training_p99": float(np.mean(s > lim)), "training_p99": lim}
+        """Fraction above the leave-one-out training reference for this fitted scaling."""
+        scores = self.score(x)
+        return {"fraction_beyond_training_p99": float(np.mean(scores > self.training_p99)),
+                "training_p99": self.training_p99, "n": len(scores)}
+
+
+def _paired_recovery(model: np.ndarray, baseline: np.ndarray) -> dict:
+    model_only = int(np.sum(model & ~baseline))
+    baseline_only = int(np.sum(baseline & ~model))
+    discordant = model_only + baseline_only
+    p = float(binomtest(model_only, discordant, .5).pvalue) if discordant else 1.0
+    return {"model_only": model_only, "baseline_only": baseline_only, "both": int(np.sum(model & baseline)),
+            "neither": int(np.sum(~model & ~baseline)), "recovery_difference": (model_only - baseline_only) / len(model),
+            "exact_p": p}
 
 
 def _recovery(scores_var: np.ndarray, thr: float) -> dict:
@@ -116,13 +135,18 @@ def evaluate(seed: int = 20261114, n_train: int = 400, n_thr: int = 400, n_eval:
         for a in amplitudes:
             f_v, s_v = _series(rng_eval, n_eval, a, shape, sys_factor)
             sc_v = scores(f_v, s_v)
-            rows.append({"shape": shape, "fractional_amplitude": a, **{m: _recovery(v, thresholds[m]) for m, v in sc_v.items()}})
+            paired = _paired_recovery(sc_v["robust_outlier"] > thresholds["robust_outlier"], sc_v["chi2_scaled"] > thresholds["chi2_scaled"])
+            rows.append({"shape": shape, "fractional_amplitude": a, "paired": paired, **{m: _recovery(v, thresholds[m]) for m, v in sc_v.items()}})
+    adjusted = 0.0
+    for i, row in enumerate(sorted(rows, key=lambda r: r["paired"]["exact_p"])):
+        adjusted = max(adjusted, min(1.0, (len(rows) - i) * row["paired"]["exact_p"]))
+        row["paired"]["holm_p"] = adjusted
     # Decision: is the robust outlier's recovery better than the scaled chi2 rule, with non-overlapping evidence in at least one stratum and no worse in any?
     better = [r for r in rows if r["robust_outlier"]["ci95"][0] > r["chi2_scaled"]["ci95"][1]]
     worse = [r for r in rows if r["robust_outlier"]["ci95"][1] < r["chi2_scaled"]["ci95"][0]]
-    drift_new = ro.drift(features(*_series(np.random.default_rng([seed, 9]), 200, 0.0, "sine", 2.0)))
+    drift_new = ro.drift(features(*_series(np.random.default_rng([seed, 9]), 200, 0.0, "sine", 2 * sys_factor)))
     drift_same = ro.drift(features(*_series(np.random.default_rng([seed, 10]), 200, 0.0, "sine", sys_factor)))
-    return {"data_origin": "SIMULATED (software evaluation; not astronomical data)", "seed": seed,
+    return {"method_version": "variability-ranking-benchmark/2", "data_origin": "SIMULATED (software evaluation; not astronomical data)", "seed": seed,
             "design": {"n_epochs": N_EPOCHS, "n_train_controls": n_train, "n_threshold_set": n_thr, "n_eval_per_stratum": n_eval,
                        "field_systematic_error_factor": sys_factor, "target_false_positive_rate": TARGET_FPR,
                        "knn_k": K_NEIGHBOURS, "disjoint_random_streams": True},
@@ -130,7 +154,12 @@ def evaluate(seed: int = 20261114, n_train: int = 400, n_thr: int = 400, n_eval:
             "robust_outlier_better_strata": len(better), "robust_outlier_worse_strata": len(worse),
             "adopt_robust_outlier_into_scoring": bool(better and not worse),
             "decision_rule": "adopt only if the robust outlier's recovery interval lies entirely above the scaled chi-square rule in at least one stratum and below in none",
-            "drift_check_example": {"same_distribution": drift_same, "doubled_systematics": drift_new},
+            "drift_check_example": {"reference": "leave-one-out kth-neighbour training distances", "shifted_error_factor": 2 * sys_factor, "same_distribution": drift_same, "doubled_systematics": drift_new},
             "calibration_status": "scores are uncalibrated ranks; they are not probabilities",
             "limitations": ["simulated signals (sinusoid, step) and Gaussian noise; real SPHEREx systematics are not modelled",
                             "six epochs; a larger real sample could change the comparison", "no real labelled sample exists (docs/ML_DECISION.md)"]}
+
+@lru_cache(maxsize=1)
+def reference_benchmark() -> dict:
+    """The fixed-seed reference comparison used by the workbench."""
+    return evaluate()

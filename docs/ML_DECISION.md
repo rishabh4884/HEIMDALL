@@ -55,3 +55,11 @@ sample exists to show otherwise. What was kept: the evaluation harness (reproduc
 training 99th percentile: 0% for same-distribution controls versus 23% when systematics are doubled) as a candidate drift diagnostic. Scores are
 uncalibrated ranks, not probabilities. The target investigations use the chi2 rule with the Gaia-control field error scale and false-alarm reference
 instead. The conditions in the previous section still apply before any real-data model is trained.
+
+## Paired recovery and noise-shift audit, December 2026
+
+**Workbench → Data status → Variability ranking benchmark** evaluates both methods on the same simulated injections and shows the cases recovered by only one method. The fixed-seed experiment and original adoption rule remain available in the full result. The reference API is `GET /api/v1/benchmarks/variability-ranking`.
+
+For each signal shape and amplitude, the benchmark applies a two-sided exact binomial test to the counts of injections recovered by only one method. Holm correction covers all eight settings. At 5% sinusoidal amplitude, ML alone recovered 15 injections and scaled chi-square alone recovered 44 of the 400 injections (adjusted p = 0.0016). The scaled chi-square method also recovered more at 10% amplitude for both signal shapes after adjustment. These results apply to the specified simulated population.
+
+The drift diagnostic excludes each training point from its own fifth-neighbour distance. The stress case now doubles the configured noise factor from 1.3 to 2.6. In the reference run, 0 of 200 baseline controls and 92 of 200 shifted controls exceeded the training 99th percentile. The earlier 23% figure used a shift to 2.0. Training scales still use all training controls. Each test sample is independent of the training set.

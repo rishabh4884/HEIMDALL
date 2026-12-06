@@ -544,6 +544,16 @@ try {
     await evaluate(`document.querySelector("#close-dialog").click()`);
     return "ok";
   });
+  await check("method status shows paired ML recovery and measured false alarms on simulated data", async () => {
+    await click("#show-system");
+    await waitFor(`document.querySelector('[data-action="ranking-benchmark"]')`);
+    await click('[data-action="ranking-benchmark"]');
+    await waitFor('document.querySelector("#dialog-content").textContent.includes("Adjusted p")');
+    assert((await text("#dialog-content")).includes("Simulated light curves"), "benchmark missing simulation scope");
+    await click('[data-action="system-status"]');
+    await waitFor('document.querySelector("#dialog-content").textContent.includes("Detectors")');
+    await click("#close-dialog");
+  });
   await check("worker/offline banner and run options follow /health and /capabilities", async () => {
     const health = await (await fetch(`${BASE}/api/v1/health`)).json();
     await go("/?target=NASA-02");

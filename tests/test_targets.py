@@ -625,6 +625,30 @@ class MlEvaluationTests(unittest.TestCase):
         r = evaluate(n_train=200, n_thr=300, n_eval=300)
         self.assertEqual(r["adopt_robust_outlier_into_scoring"], bool(r["robust_outlier_better_strata"] and not r["robust_outlier_worse_strata"]))
 
+    def test_model_scores_and_training_reference_match_brute_force_with_duplicate_controls(self):
+        from heimdall.targets.ml_eval import K_NEIGHBOURS, RobustOutlier
+        train = np.array([[0], [0], [1], [2], [3], [4], [5], [8]], dtype=float)
+        model = RobustOutlier().fit(train)
+        distances = abs(model.train[:, 0, None] - model.train[:, 0])
+        expected = np.sort(distances, axis=1)[:, K_NEIGHBOURS - 1]
+        np.testing.assert_allclose(model.score(train), expected)
+        np.fill_diagonal(distances, np.inf)
+        other = np.sort(distances, axis=1)[:, K_NEIGHBOURS - 1]
+        self.assertAlmostEqual(model.training_p99, np.quantile(other, .99))
+
+    def test_paired_injections_and_adjusted_probabilities_reconcile(self):
+        from heimdall.targets.ml_eval import evaluate
+        report = evaluate(n_train=100, n_thr=100, n_eval=100)
+        previous = 0
+        for row in sorted(report["strata"], key=lambda r: r["paired"]["exact_p"]):
+            pair = row["paired"]
+            self.assertEqual(pair["both"] + pair["model_only"], row["robust_outlier"]["recovered"])
+            self.assertEqual(pair["both"] + pair["baseline_only"], row["chi2_scaled"]["recovered"])
+            self.assertEqual(sum(pair[k] for k in ("both", "neither", "model_only", "baseline_only")), 100)
+            self.assertLessEqual(pair["exact_p"], pair["holm_p"])
+            self.assertLessEqual(previous, pair["holm_p"])
+            previous = pair["holm_p"]
+
     def test_out_of_distribution_check_flags_changed_systematics(self):
         from heimdall.targets.ml_eval import evaluate
         r = evaluate(n_train=300, n_thr=200, n_eval=100)

@@ -11,7 +11,7 @@ import { allPlanes, exposurePlane, fractionalChannel, measurementMarks, planeInf
 import { buildEpochs, dwell, findEpoch, formatEpoch, gaps, positions } from "./timeline.js";
 import { TwinView } from "./twin.js";
 import { action, badge, details, empty, facts, finite, h, json, label, list, number, para, productFor, stack, svg, table, traceView } from "./records.js";
-import { answerPage, compareView, deeperPage, evidencePage, followupView, historyPage, jobView, sensitivityView } from "./views.js";
+import { answerPage, compareView, deeperPage, evidencePage, followupView, historyPage, jobView, rankingBenchmarkView, sensitivityView } from "./views.js";
 
 const $ = (id) => document.getElementById(id);
 const client = new ApiClient();
@@ -1155,6 +1155,14 @@ async function submit(path, body, labelText) {
   }
 }
 
+async function showRankingBenchmark() {
+  const task = openDialog("Variability ranking benchmark", empty("Evaluating simulated controls and injections…"), "benchmark");
+  try {
+    const result = await client.get("/benchmarks/variability-ranking");
+    dialogContent(task, rankingBenchmarkView(result) + action("Back to method status", "system-status"));
+  } catch (e) { dialogContent(task, empty(describe(e).message, true) + action("Back to method status", "system-status")); }
+}
+
 async function showSystem() {
   const task = openDialog("Data and method status", empty("Loading service status…"), "system");
   const [health, service, caps, inv] = (await Promise.allSettled([client.get("/health"), client.get("/status"), client.get("/capabilities"), client.get("/inventory/domains")])).map((r) => r.value);
@@ -1164,7 +1172,7 @@ async function showSystem() {
     ["All-sky completeness", service ? service.freshness?.all_sky_complete === true ? "Complete" : "Not established" : "Unavailable"]])}
     ${caps ? `<h3>Detectors</h3>${table(["Detector", "Indexed observations (metadata)", "Genuine products stored", "Scientific validation"], Object.entries(per).map(([d, v]) => [h(d), h(v.indexed_observations), h(v.real_products_stored), h(v.scientific_validation)]))}
       ${para(caps.data?.per_detector_note)}
-      <h3>Analyses</h3>${table(["Analysis", "Entry", "Validation / methods"], list(caps.analyses).map((a) => [h(a.id), h(a.entry), h(a.validation || (a.methods ? Object.values(a.methods).join("; ") : ""))]))}
+      <h3>Analyses</h3>${action("Variability ranking benchmark", "ranking-benchmark", "", "Simulated light curves · ML and chi-square recovery")}${table(["Analysis", "Entry", "Validation / methods"], list(caps.analyses).map((a) => [h(a.id), h(a.entry), h(a.validation || (a.methods ? Object.values(a.methods).join("; ") : ""))]))}
       ${list(caps.not_available).length ? `<h3>Not available</h3>${table(["Analysis", "Reason"], caps.not_available.map((n) => [h(n.id || n.analysis || n.name), h(n.reason || "")]))}` : ""}` : empty("Capabilities unavailable.", true)}
     ${inv ? `<h3>Inventory domains</h3>${list(inv.domains).map(para).join("") || para("No all-sky partitions planned.")}` : ""}
     ${service ? details("Service metrics and freshness", json(service)) : ""}`);
@@ -1328,6 +1336,8 @@ function runAction(el) {
     case "observation": case "candidate": case "source": case "detection": close(); return select(kind, id);
     case "lookup": return openTrace(kind, id, { request: () => client.get("/evidence/lookup", { params: id.length === 64 ? { sha256: id } : { obs_id: id } }) });
     case "manifest": return openTrace(kind, id, { request: () => client.get(`/manifests/${id}`) });
+    case "ranking-benchmark": return showRankingBenchmark();
+    case "system-status": return showSystem();
     case "preview": state.twinPair = null; return showPreview(id);
     case "followup": return openTrace(kind, id, { request: () => client.get(`/targets/${id}/followup`) });
     case "followup-run": return submit(`/followup/${id}/run`, {}, `Follow-up ${id}`);

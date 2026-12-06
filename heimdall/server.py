@@ -159,6 +159,9 @@ class Api:
         route = (method, p[0] if p else "")
         if route == ("GET", "health"):
             return 200, self.health()
+        if method == "GET" and p == ["benchmarks", "variability-ranking"]:
+            from .targets.ml_eval import reference_benchmark
+            return 200, reference_benchmark()
         if route == ("GET", "capabilities") and len(p) == 1:
             from .scientist import capabilities
             return 200, capabilities(self.engine)
