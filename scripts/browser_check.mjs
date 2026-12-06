@@ -213,6 +213,14 @@ try {
     await click("#saved-views [data-forget]");
     assert(!(await evaluate(`return !!document.querySelector("${pin}")`)), "remove failed");
   });
+  await check("spatial inspection explains a missing Gaia search and unmeasured neighbour brightness", async () => {
+    for (const [id, expected] of [["NASA-05", "Gaia field search failed"], ["NASA-03", "relative G-band brightness is unknown"]]) {
+      await go("/?target=" + id + "&tab=deeper");
+      await waitFor(`document.querySelector('[data-action="dimension"][data-id="spatial"]')?.textContent.includes(${JSON.stringify(expected)})`);
+      await click('[data-action="dimension"][data-id="spatial"]');
+      assert((await text("#record")).includes(expected), "spatial detail lost its catalogue qualification");
+    }
+  });
   await check("saved target NASA-02: gated quick answer, headline claim, status separation", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector("#qa-title") && !document.querySelector("#record").textContent.includes("Loading the gated")`);

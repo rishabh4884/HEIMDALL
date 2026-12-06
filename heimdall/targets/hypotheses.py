@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from ..pipeline.results import canonical_hash
 from .astrometry import ReferenceAstrometry
+from .neighbours import GAIA_STAMP_TEST
 
 
 def _id(prefix: str, *parts) -> str:
@@ -45,6 +46,14 @@ def _hyp(target: str, slug: str, title: str, status: str, summary: str, *, suppo
             "limitations": list(limitations), "suggested_next_step": next_step}
 
 
+def _blend_tests(ctx: dict) -> dict:
+    check = ctx.get("contamination_summary") or {}
+    tests = [GAIA_STAMP_TEST] if check.get("search_available") else []
+    missing = [] if tests else [(GAIA_STAMP_TEST, check.get("summary") or "No completed catalogue check is recorded.")]
+    missing.append(("separate flux of unresolved sources", "No deblended SPHEREx measurement is available."))
+    return {"tests_run": tests, "tests_unavailable": missing}
+
+
 def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict) -> tuple[list[dict], list[dict], dict]:
     ev = Evidence(target)
     v = motion.get("verdict")
@@ -68,7 +77,7 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict)
         ids["null"] = ev.add("control_null", f"{null['n_controls']} stationary Gaia control stars give velocity-pull scatter {null['pull_robust_std']:.2f} "
                              f"(systematic floor {null['velocity_systematic_mas_yr']:.0f} mas/yr).", value=null["pull_robust_std"], unit="pull sigma", group="controls")
     cont = ctx.get("contamination_summary", {})
-    if cont.get("n_with_neighbour"):
+    if cont.get("n_with_neighbour") and cont.get("closest_arcsec") is not None:
         ids["blend"] = ev.add("neighbour_in_stamp", f"{cont['n_with_neighbour']} images have a Gaia neighbour inside the PSF stamp (closest {cont['closest_arcsec']:.1f} arcsec).",
                               value=cont["closest_arcsec"], unit="arcsec", origin="CATALOGUE", group="catalogue_context")
     measurable = bool(motion.get("measurable"))
@@ -117,10 +126,8 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict)
                      next_step="Add controls or per-image astrometric solutions if the null scatter is large."))
     blend = ids.get("blend")
     hyps.append(_hyp(target, "blend_confusion", "Centroid dominated by a blended neighbour or unresolved companion",
-                     "CANNOT_EXCLUDE" if blend or ctx.get("unresolved_companion") else "DISFAVOURED",
-                     ctx.get("blend_statement", "No catalogued neighbour lies inside the PSF stamp in the measured images."),
-                     support=[blend] if blend else [], tests_run=["Gaia neighbours inside the PSF stamp"],
-                     tests_unavailable=[("PSF deblending of a multi-component model", "components are unresolved at the instrument resolution")] if ctx.get("unresolved_companion") else [],
+                     "CANNOT_EXCLUDE", ctx.get("blend_statement") or "The available measurements leave blending unresolved.",
+                     support=[blend] if blend else [], **_blend_tests(ctx),
                      next_step="Compare with higher-resolution astrometry of the components."))
     hyps.append(_hyp(target, "uncatalogued_mover", "Possibly moving uncatalogued source", "DISFAVOURED" if ref.resolved else "NOT_ASSESSABLE",
                      "The target is a catalogued source; a catalogue identification exists, so no unexplained-source hypothesis is needed. (A missing match would not itself be evidence of a new object.)",
@@ -175,10 +182,8 @@ def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict) 
                      "Caveats remain: " + "; ".join(var["caveats"]) if var.get("caveats") else "Series are matched in detector, release and wavelength and the control stars do not show comparable scatter.",
                      support=[ids["caveats"]] if "caveats" in ids else [], contra=[ids["fa"]] if "fa" in ids and not var.get("caveats") else [],
                      tests_run=["comparable-series construction", "control-star ensemble"], tests_unavailable=[("absolute calibration comparison across releases", "not modelled")]))
-    blend = any(c for c in var.get("caveats", []) if "neighbour" in c)
-    hyps.append(_hyp(target, "blend_contamination", "Variability of a blended or contaminating neighbour", "CANNOT_EXCLUDE" if blend or ctx.get("unresolved_companion") else "DISFAVOURED",
-                     ctx.get("blend_statement", "No bright catalogued neighbour in the PSF stamp."), tests_run=["Gaia neighbours inside the PSF stamp"],
-                     tests_unavailable=[("deblended photometry", "neighbours are not resolved at SPHEREx resolution")] if blend or ctx.get("unresolved_companion") else []))
+    hyps.append(_hyp(target, "blend_contamination", "Variability of a blended or contaminating neighbour", "CANNOT_EXCLUDE",
+                     ctx.get("blend_statement") or "The available measurements leave blending unresolved.", **_blend_tests(ctx)))
     hyps.append(_hyp(target, "constant_source", "Constant source within the measurement precision", "SUPPORTED" if v == "NO_SIGNIFICANT_VARIABILITY" else ("DISFAVOURED" if detected else "CANNOT_EXCLUDE"),
                      "No series departs from a constant flux at the threshold." if v == "NO_SIGNIFICANT_VARIABILITY" else "See the variability tests.",
                      limitations=["sensitivity is limited by the flux errors; see per-series sigma"]))

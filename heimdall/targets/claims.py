@@ -21,7 +21,9 @@ import math
 from ..pipeline.results import canonical_hash
 
 CLAIMS_SCHEMA = "heimdall.claims/1.0"
-CLAIMS_METHOD_VERSION = "1.3.0"  # 1.3.0: method validation sets strength/wording; unvalidated DETECTION -> CANDIDATE; claim-derived quick answer. Earlier:  # 1.1.0: analysis-specific artefact gate; 1.2.0: complete expected-hypothesis accounting, evidence/provenance/uncertainty audits
+from .neighbours import gaia_only_blend_exclusion
+
+CLAIMS_METHOD_VERSION = "1.3.1"  # 1.3.0: method validation sets strength/wording; unvalidated DETECTION -> CANDIDATE; claim-derived quick answer. Earlier:  # 1.1.0: analysis-specific artefact gate; 1.2.0: complete expected-hypothesis accounting, evidence/provenance/uncertainty audits
 
 # What each analysis verdict may claim. Strength order (strongest first) is used for downgrades.
 MOTION_CLAIMS = {
@@ -94,6 +96,9 @@ def _artefact_check(result: dict, analysis_name: str, claim_type: str) -> dict:
         return _check("artefact_and_ordinary_explanations_visible", True, "per-image quantity; flags, saturation and contamination recorded per image")
     hyps = [h for h in result.get("hypotheses") or [] if isinstance(h, dict)]
     states = {slug: _artefact_state([h for h in hyps if h.get("slug") == slug]) for slug in ARTEFACT_SLUGS[analysis_name]}
+    for h in hyps:
+        if gaia_only_blend_exclusion(h) and states.get(h["slug"]) == "EXCLUDED":
+            states[h["slug"]] = "CANNOT_EXCLUDE"
     if claim_type not in ASSERTIVE:
         return _check("artefact_and_ordinary_explanations_visible", True, f"non-assertive claim; expected artefact hypotheses: {states}")
     bad = [k for k, v in states.items() if v in ("MISSING", "UNKNOWN", "SUPPORTED")]

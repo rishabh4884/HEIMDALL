@@ -42,11 +42,12 @@ from . import astrometry, hypotheses
 from .astrometry import ReferenceAstrometry, W1_AB_OFFSET, W2_AB_OFFSET
 from .measure import measure_image, select_controls
 from .motion import analyse_motion
+from .neighbours import assess_neighbours
 from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.0.1-provisional"
+TARGET_METHODS_VERSION = "targets-1.0.2-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 
@@ -379,10 +380,8 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     result["coverage"]["quality_flag_counts"] = _flag_counts(measurements)
     result["data_origin"] = "SYNTHETIC" if any(p["origin"] == "SYNTHETIC_TEST_FIXTURE" for p in products) else ("REAL" if products else None)
     # 6. context -----------------------------------------------------------------------------
-    neighbours = [c for m in measurements for c in (m.get("contamination") or [])]
-    cont = {"n_with_neighbour": sum(1 for m in measurements if m.get("contamination")), "closest_arcsec": min((c["separation_arcsec"] for c in neighbours), default=None),
-            "max_optical_flux_ratio": max((c.get("optical_flux_ratio_to_target", 0.0) for c in neighbours), default=0.0)}
-    ctx: dict = {"contamination_summary": cont}
+    cont = assess_neighbours(result)
+    ctx: dict = {"contamination_summary": cont, "blend_statement": cont["summary"]}
     px = [m["pixel_scale_arcsec"] for m in measurements if m.get("pixel_scale_arcsec")]
     fw = [m["psf_fwhm_arcsec"] for m in measurements if m.get("psf_fwhm_arcsec")]
     if spec.target_id == "NASA-02":
@@ -390,8 +389,6 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
         ctx["resolution"] = comp
         ctx["unresolved_companion"] = True
         ctx["blend_statement"] = comp["statement"]
-    elif cont["n_with_neighbour"]:
-        ctx["blend_statement"] = f"A Gaia neighbour lies inside the PSF stamp in {cont['n_with_neighbour']} images (closest {cont['closest_arcsec']:.1f} arcsec); SPHEREx cannot separate sources closer than about its PSF FWHM."
     if opts.context:
         note("cross-checking CatWISE2020")
         ctx["catwise_context"] = _catwise_neighbour(ref, catwise_svc)

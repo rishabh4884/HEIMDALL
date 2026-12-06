@@ -1007,6 +1007,42 @@ class ClaimValidationScopeTests(unittest.TestCase):
 
 
 class PatternRecordTests(unittest.TestCase):
+    def test_failed_catalogue_and_unknown_flux_ratio_are_distinct_from_a_negative_search(self):
+        from heimdall.patterns import build_patterns
+        from heimdall.targets.neighbours import assess_neighbours
+
+        m = {"status": "MEASURED", "contamination": []}
+        doc = {"field_catalogue": {"status": "FAILED"}, "measurements": [m]}
+        spatial = next(d for d in build_patterns(doc)["dimensions"] if d["dimension"] == "spatial")
+        self.assertEqual(spatial["status"], "NOT_ASSESSABLE")
+        self.assertIn("search failed", spatial["reason"])
+        self.assertIsNone(assess_neighbours(doc)["n_with_neighbour"])
+        doc["field_catalogue"]["status"] = "COMPLETED"
+        doc["measurements"] = [{"status": "NOT_COVERED", "contamination": []}]
+        self.assertFalse(assess_neighbours(doc)["search_available"])
+        doc["measurements"] = [m]
+        self.assertEqual(assess_neighbours(doc)["n_with_neighbour"], 0)
+        m["contamination"] = [{"gaia_source_id": "58", "separation_arcsec": 2.5}]
+        report = assess_neighbours(doc)
+        self.assertEqual(report["n_missing_ratios"], 1)
+        self.assertIsNone(report["max_optical_flux_ratio"])
+        self.assertIn("brightness is unknown", report["summary"])
+        m["contamination"][0]["optical_flux_ratio_to_target"] = 0.1
+        doc["measurements"].append(m.copy())
+        report = assess_neighbours(doc)
+        self.assertEqual(report["bright_neighbours"], ["58"])
+        self.assertEqual(report["n_with_neighbour"], 2)
+
+    def test_gaia_alone_cannot_exclude_infrared_blending_in_an_archived_claim(self):
+        from heimdall.targets.claims import _artefact_check
+        from heimdall.targets.neighbours import GAIA_STAMP_TEST
+        result = {"hypotheses": [{"slug": "calibration_artifact", "status": "DISFAVOURED"},
+                                 {"slug": "blend_contamination", "status": "DISFAVOURED", "tests_run": [GAIA_STAMP_TEST]}]}
+        check = _artefact_check(result, "variability", "DETECTION")
+        self.assertFalse(check["passed"])
+        self.assertIn("CANNOT_EXCLUDE", check["detail"])
+        self.assertEqual(result["hypotheses"][1]["status"], "DISFAVOURED")
+
     def test_dimensions_are_linked_missing_ones_visible_and_wavelength_kept_apart_from_time(self):
         from heimdall.patterns import build_patterns
         cfg = EngineConfig()

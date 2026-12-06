@@ -8,6 +8,8 @@ temporal variability. A pure function of the saved investigation: nothing is mea
 
 from __future__ import annotations
 
+from .targets.neighbours import assess_neighbours, gaia_only_blend_exclusion
+
 PATTERNS_SCHEMA = "heimdall.patterns/1.0"
 
 
@@ -56,15 +58,20 @@ def build_patterns(result: dict) -> dict:
                  {"dimension": "spectral", "status": "NOT_RUN", "reason": "no wavelength-resolved forced photometry"}]
     ctx = result.get("context") or {}
     meas = result.get("measurements") or []
-    blended = sorted({c.get("gaia_source_id") for x in meas for c in x.get("contamination") or [] if c.get("optical_flux_ratio_to_target", 0) >= 0.1})
-    dims.append({"dimension": "spatial", "status": "DESCRIPTIVE",
-                 "finding": ("unresolved companion at instrument resolution" if ctx.get("unresolved_companion") else
-                             f"{len(blended)} bright neighbour(s) inside the PSF stamp" if blended else "no bright neighbour recorded inside the PSF stamp"),
-                 "quantities": {"bright_neighbours": blended, "psf_fwhm_arcsec": next((x.get("psf_fwhm_arcsec") for x in meas if x.get("psf_fwhm_arcsec")), None),
-                                "contamination_summary": ctx.get("contamination_summary")},
-                 "links": {"measurements": "measurements[].contamination", "context": "context"},
-                 "assumptions": ["Gaia neighbours propagated to each epoch", "no deblending or morphology fit is performed"],
-                 "limitation": "point-like vs extended structure is not assessed (no validated morphology method)"})
+    neighbours = assess_neighbours(result)
+    companion = ctx.get("unresolved_companion")
+    available = neighbours["search_available"] or companion or neighbours["n_with_neighbour"]
+    summary = neighbours["summary"]
+    if companion:
+        summary = "The known companion is unresolved at SPHEREx resolution. " + summary
+    dims.append({"dimension": "spatial", "status": "DESCRIPTIVE" if available else "NOT_ASSESSABLE",
+                 "legacy_gaia_only_exclusions": [h["slug"] for h in result.get("hypotheses") or [] if gaia_only_blend_exclusion(h)],
+                 "finding": summary if available else None, "reason": None if available else summary,
+                 "quantities": {"bright_neighbours": neighbours["bright_neighbours"], "contamination_summary": neighbours,
+                                "psf_fwhm_arcsec": next((x.get("psf_fwhm_arcsec") for x in meas if x.get("psf_fwhm_arcsec")), None)},
+                 "links": {"measurements": "measurements[].contamination", "field_catalogue": "field_catalogue", "context": "context"},
+                 "assumptions": ["Gaia G-band brightness is an optical proxy for brightness in the SPHEREx passband."],
+                 "limitation": "Fainter, infrared-bright or unresolved sources can contribute flux inside the stamp. Morphology has not been fitted."})
     absent = ("NOT_RUN", "NOT_ASSESSABLE", "INSUFFICIENT_INPUTS")
     present = [d["dimension"] for d in dims if d["status"] not in absent]
     missing = [{"dimension": d["dimension"], "reason": d.get("reason")} for d in dims if d["status"] in absent]

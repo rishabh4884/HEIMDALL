@@ -148,8 +148,14 @@ export function evidencePage(state, matches) {
       ${doc.reproduce ? `<pre>${h(doc.reproduce)}</pre>` : ""}`)}`;
 }
 
-export function hypothesesGrid(doc) {
-  const hyps = list(doc.hypotheses);
+export function hypothesesGrid(doc, spatial) {
+  const legacy = new Set(list(spatial?.legacy_gaia_only_exclusions));
+  const hyps = list(doc.hypotheses).map(x => {
+    if (!legacy.has(x.slug)) return x;
+    const check = spatial.quantities.contamination_summary;
+    return { ...x, status: "CANNOT_EXCLUDE", summary: check.summary + " Unresolved infrared sources can still contribute flux.",
+      tests_run: check.search_available ? x.tests_run : [], archived: x };
+  });
   if (!hyps.length) return empty("No target hypothesis record. Field candidates carry their own competing explanations (open a candidate).");
   const evidence = new Map(list(doc.evidence).map((e) => [e.evidence_id, e]));
   const open = hyps.filter((x) => ["CANNOT_EXCLUDE", "NOT_ASSESSABLE"].includes(x.status)).map((x) => x.title || x.slug);
@@ -161,6 +167,7 @@ export function hypothesesGrid(doc) {
     <div class="hyp-grid">${hyps.map((x) => `<article class="hyp" aria-label="${h(x.title || x.slug)}">
       <header><h4>${h(x.title || x.slug)}</h4>${badge(x.status, x.status === "SUPPORTED" ? "good" : "warn")}</header>
       ${para(x.summary)}
+      ${x.archived ? details("Original saved assessment", json(x.archived)) : ""}
       <h5>Supporting</h5><ul>${list(x.supporting_evidence).map((id) => ev(id, "supports")).join("") || "<li class=\"compact\">None recorded</li>"}</ul>
       <h5>Contradicting</h5><ul>${list(x.contradicting_evidence).map((id) => ev(id, "contradicts")).join("") || "<li class=\"compact\">None recorded</li>"}</ul>
       ${list(x.tests_run).length ? `<h5>Tests run</h5><p class="compact">${h(x.tests_run.join("; "))}</p>` : ""}
@@ -176,7 +183,7 @@ export function deeperPage(state) {
   if (doc.run_id) return group("Candidates and their explanations", para("Open a candidate (map or Quick answer) to see its evidence graph, dependency groups and competing explanations."));
   const p = state.patterns;
   const dims = list(p?.dimensions);
-  return `${group("Competing hypotheses", hypothesesGrid(doc))}
+  return `${group("Competing hypotheses", hypothesesGrid(doc, dims.find(d => d.dimension === "spatial")))}
     ${group("Patterns across dimensions", state.panelErrors.patterns ? empty(`Patterns unavailable: ${state.panelErrors.patterns}`, true) :
       `<div class="dims">${dims.map((d) => `<button type="button" class="dim" data-action="dimension" data-id="${h(d.dimension)}"><strong>${h(label(d.dimension))}</strong>${badge(label(d.status), ["NOT_RUN", "NOT_ASSESSABLE", "INSUFFICIENT_INPUTS"].includes(d.status) ? "warn" : "good")}<small>${h(d.finding || d.reason || "")}</small></button>`).join("")}</div>
       ${list(p?.missing).length ? para(`Missing dimensions: ${p.missing.map((m) => `${m.dimension}${m.reason ? ` (${m.reason})` : ""}`).join("; ")}.`) : ""}
