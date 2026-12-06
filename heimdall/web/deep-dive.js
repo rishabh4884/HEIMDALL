@@ -1,0 +1,79 @@
+// Payloads come from saved investigations. Only the reference to the view stays in this browser.
+import { parse, serialize } from "./state.js";
+
+const PREFIX = "heimdall.deep-dive.v1.";
+const rows = value => Array.isArray(value) ? value : [];
+const clean = value => String(value || "").replaceAll("_", " ").toLowerCase();
+const notes = {
+  SATURATION_OR_NONLINEARITY_FLAGS: "Detector flags indicate saturation or a nonlinear response.",
+  CENTROID_NOT_CONVERGED: "The position fit did not converge.",
+  MASKED_FRACTION_EXCEEDS_LIMIT: "Too much of the image was masked for this measurement.",
+  NOT_COVERED: "The exposure did not cover the target.",
+};
+const reasons = codes => rows(codes).map(code => notes[code] || clean(code)).filter(Boolean).join(" ");
+const validPosition = p => p && Number.isFinite(p.ra_deg) && p.ra_deg >= 0 && p.ra_deg < 360 && Number.isFinite(p.dec_deg) && Math.abs(p.dec_deg) <= 90;
+const cameraAt = (p, span) => validPosition(p) ? { ra: p.ra_deg, dec: p.dec_deg, span } : null;
+
+export function reviewFindings(doc) {
+  if (!doc) return [];
+  const ref = doc.reference?.position_at_discovery_epoch;
+  const camera = cameraAt(ref, .12) || cameraAt(doc.reference, .12) || cameraAt({ ra_deg: doc.target?.seed_ra_deg, dec_deg: doc.target?.seed_dec_deg }, .12);
+  const measurements = new Map(rows(doc.measurements).map(m => [m.obs_id, m]));
+  const observations = new Map();
+  function flag(id, method, why) {
+    if (!id) return;
+    if (!observations.has(id)) observations.set(id, { kind: "observation", id, camera: cameraAt(measurements.get(id)?.expected, .12) || camera, checks: [] });
+    observations.get(id).checks.push({ method, why });
+  }
+  for (const x of rows(doc.analyses?.motion?.excluded)) flag(x.obs_id, "Motion fit", reasons(x.reasons) || "The saved fit excludes this exposure.");
+  for (const x of rows(doc.analyses?.variability?.light_curve)) {
+    if (x.usable === false) flag(x.obs_id, "Light curve", reasons(x.reasons) || "The saved light curve excludes this measurement.");
+  }
+  for (const x of rows(doc.observations)) {
+    if (x.included === false) flag(x.obs_id, "Field reduction", reasons(x.exclusion_reasons) || "The field reduction excludes this exposure.");
+  }
+  const flags = [...observations.values()].map(x => ({ ...x, title: x.checks.length > 1 ? "Exposure excluded from multiple analyses" : `Exposure excluded · ${x.checks[0].method}`,
+    detail: x.checks.map(check => `${check.method} · ${check.why}`).join(" ") }));
+  const candidates = rows(doc.candidates).filter(c => c.candidate_id && ["ATTEND", "WATCH"].includes(c.candidate?.attention_level));
+  candidates.sort((a, b) => (a.follow_up?.rank ?? Infinity) - (b.follow_up?.rank ?? Infinity));
+  return [...candidates.map(c => ({ kind: "candidate", id: c.candidate_id, camera: cameraAt(c.position, .06),
+    title: `${c.candidate.attention_level === "ATTEND" ? "Priority review" : "Watch"} · ${clean(c.kind) || "candidate"}`,
+    detail: c.candidate.attention_reason?.note || c.explanation || `Saved field assessment: ${clean(c.candidate.attention_level)}.` })), ...flags];
+}
+
+export function recordVersion(doc) {
+  if (doc?.investigation_id) return { kind: "version", id: doc.investigation_id };
+  if (doc?.run_id) return { kind: "run", id: doc.run_id };
+  return null;
+}
+
+export function pinnedQuery(doc, view) {
+  const record = recordVersion(doc);
+  return record ? serialize({ ...view, record }) : null;
+}
+
+function validPin(pin) {
+  if (typeof pin?.title !== "string" || typeof pin.query !== "string") return false;
+  const parsed = parse(pin.query);
+  return !parsed.problems.length && ["version", "run"].includes(parsed.record?.kind);
+}
+
+export function savedPins(storage) {
+  const pins = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (!key?.startsWith(PREFIX)) continue;
+    try {
+      const value = JSON.parse(storage.getItem(key));
+      if (validPin(value)) pins.push({ ...value, key });
+    } catch { /* Ignore a damaged entry without discarding other saved views. */ }
+  }
+  return pins.sort((a, b) => b.created - a.created);
+}
+
+export function savePin(storage, title, query) {
+  const pin = { title, query, created: Date.now() };
+  if (!validPin(pin)) throw new Error("Open a saved investigation or field run first.");
+  if (savedPins(storage).some(p => p.query === query && p.title === title)) return;
+  storage.setItem(PREFIX + crypto.randomUUID(), JSON.stringify(pin));
+}

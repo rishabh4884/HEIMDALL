@@ -189,3 +189,37 @@ test("constellation geometry frames split outlines across RA zero and respects C
   assert.ok(directoryMatch("bootes", "Boötes"));
   assert.deepEqual(parse(serialize({ record: { kind: "constellation", id: "CrA" } })).record, { kind: "constellation", id: "CrA" });
 });
+
+test("review findings retain method-specific reasons and never centre on rejected astrometry", async () => {
+  const { reviewFindings } = await import("../heimdall/web/deep-dive.js");
+  const doc = { reference: { ra_deg: 101, dec_deg: -39 },
+    measurements: [{ obs_id: "A", centroid: { ra_deg: 10, dec_deg: 40 } }],
+    analyses: { motion: { excluded: [{ obs_id: "A", reasons: ["CENTROID_NOT_CONVERGED"] }] },
+      variability: { light_curve: [{ obs_id: "A", usable: false, reasons: ["LOW_SNR"] }, { obs_id: "B", usable: true }] } },
+    candidates: [{ candidate_id: "C", kind: "MOTION", position: { ra_deg: 0, dec_deg: 0 }, candidate: { attention_level: "WATCH", attention_reason: { note: "Check association." } } }] };
+  const [c, a] = reviewFindings(doc);
+  assert.equal(c.id, "C");
+  assert.equal(c.detail, "Check association.");
+  assert.equal(c.camera.ra, 0);
+  assert.equal(a.camera.ra, 101);
+  assert.equal(a.checks.length, 2);
+  assert.match(a.detail, /did not converge/);
+  assert.match(a.detail, /low snr/);
+  assert.deepEqual(reviewFindings({}), []);
+});
+
+test("saved views pin the immutable run or version, ignore a corrupt entry and deduplicate", async () => {
+  const { pinnedQuery, savedPins, savePin } = await import("../heimdall/web/deep-dive.js");
+  const data = new Map([["heimdall.deep-dive.v1.damaged", "{"]]);
+  const storage = { get length() { return data.size; }, key: i => [...data.keys()][i], getItem: k => data.get(k), setItem: (k, v) => data.set(k, v) };
+  const query = pinnedQuery({ investigation_id: "tinv:NASA-01:deadbeef" }, { record: { kind: "target", id: "NASA-01" }, plane: 19, chart: "flux", tableView: true, axis: 1 });
+  savePin(storage, "Field A", query);
+  savePin(storage, "Field A", query);
+  assert.equal(savedPins(storage).length, 1);
+  assert.deepEqual(parse(query).record, { kind: "version", id: "tinv:NASA-01:deadbeef" });
+  assert.equal(parse(query).chart, "flux");
+  assert.equal(parse(query).tableView, true);
+  assert.equal(parse(query).axis, 1);
+  assert.equal(pinnedQuery({}, {}), null);
+  assert.throws(() => savePin(storage, "Incomplete", "target=NASA-01"));
+});

@@ -81,6 +81,7 @@
         </div>
         <div class="map-stage" id="map-stage">
           <canvas id="sky" tabindex="0" role="application" aria-roledescription="interactive sky map" aria-label="Interactive ICRS sky map. Arrow keys pan, plus and minus zoom. Use the edge tools to inspect plotted records." aria-describedby="map-description"></canvas>
+          <section id="finding-readout" aria-label="Active review finding" hidden><strong></strong><span></span><button type="button" id="finding-evidence" class="text-button">Inspect evidence</button><button type="button" id="finding-dismiss" aria-label="Dismiss finding readout">×</button></section>
           <div id="map-banner" class="map-banner" hidden></div>
           <div id="map-compass" class="compass" aria-hidden="true"><svg viewBox="-30 -30 60 60"><circle r="2.5" class="hub"/><line id="compass-n" x1="0" y1="0" x2="0" y2="-20"/><line id="compass-e" x1="0" y1="0" x2="-20" y2="0"/><text id="compass-nl" x="0" y="-23">N</text><text id="compass-el" x="-25" y="4">E</text></svg></div>
           <div id="scale-bar" class="scale-bar" aria-hidden="true"><i></i><span></span></div>
@@ -123,6 +124,7 @@
       <nav class="map-tools" aria-label="Workbench panels">
         <button class="quiet" type="button" data-panel="objects" aria-controls="workbench-controls" aria-expanded="false"><svg><use href="#i-search"></use></svg>Objects</button>
         <button class="quiet" type="button" data-panel="investigations" aria-expanded="false" aria-controls="inspector"><svg><use href="#i-focus"></use></svg>Investigation</button>
+        <button class="quiet" type="button" data-panel="deep-dive" aria-expanded="false" aria-controls="deep-dive-panel"><svg><use href="#i-layers"></use></svg>Deep Dive</button>
         <button class="quiet" type="button" data-panel="charts" aria-expanded="false" aria-controls="chart-panel"><svg><use href="#i-chart"></use></svg>Measurements</button>
         <button class="quiet" type="button" data-panel="twin" aria-expanded="false" aria-controls="twin-panel"><svg><use href="#i-twin"></use></svg>Compare images</button>
         <button class="quiet" type="button" data-panel="layers" aria-expanded="false" aria-controls="workbench-controls"><svg><use href="#i-layers"></use></svg>Layers &amp; filters <span id="filter-count" class="count" hidden></span></button>
@@ -144,6 +146,18 @@
           <fieldset class="range"><legend>Observation range (MJD)</legend><input id="mjd-start" type="number" step="any" placeholder="From" aria-label="Start MJD" aria-describedby="mjd-error"><input id="mjd-end" type="number" step="any" placeholder="To" aria-label="End MJD" aria-describedby="mjd-error"><p id="mjd-error" class="field-error" role="alert"></p></fieldset>
           <fieldset class="range"><legend>Wavelength range (µm)</legend><input id="wave-start" type="number" min="0" step="any" placeholder="From" aria-label="Minimum wavelength" aria-describedby="wave-error"><input id="wave-end" type="number" min="0" step="any" placeholder="To" aria-label="Maximum wavelength" aria-describedby="wave-error"><p id="wave-error" class="field-error" role="alert"></p></fieldset>
         </section>
+      </aside>
+      <aside class="dive-panel" id="deep-dive-panel" aria-labelledby="dive-title">
+        <button type="button" class="close-panel" aria-label="Close panel">×</button>
+        <h2 id="dive-title">Deep Dive</h2><p id="dive-subject"></p>
+        <p class="compact">Drop a finding on the sky, or select it to open its evidence.</p>
+        <h3>Flagged for review</h3>
+        <div id="dive-findings"></div>
+        <button id="dive-analysis" type="button" class="text-button">Inspect analysis and hypotheses</button>
+        <h3>Saved views</h3>
+        <form id="save-view"><label for="view-name">View name</label><div><input id="view-name" maxlength="100" placeholder="Use current selection"><button type="submit" class="quiet">Save view</button></div></form>
+        <p id="dive-status" role="status" class="compact"></p>
+        <div id="saved-views"></div>
       </aside>
       <section class="inspector" id="inspector" tabindex="-1" aria-labelledby="record-title">
         <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>

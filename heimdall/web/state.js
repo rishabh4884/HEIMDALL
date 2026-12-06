@@ -17,6 +17,7 @@ export const PATTERNS = {
   job: /^job:[a-z_]+:[0-9a-f]{12}$/,
 };
 export const SELECTION_KINDS = ["observation", "product", "candidate", "source", "detection", "claim", "evidence", "reference", "manifest"];
+const CHARTS = ["motion", "flux", "spectrum", "observations"];
 export const TABS = ["answer", "evidence", "deeper", "history"];
 export const LAYERS = ["survey", "grid", "reference", "coverage", "detections", "sources", "candidates", "tracks", "associations",
   "catalogue", "inventory", "planes", "constellations"];
@@ -84,6 +85,9 @@ export function serialize(view) {
     if (v !== undefined && v !== null && v !== "") p.set(param, String(v));
   }
   if (view.selection?.kind && view.selection.id) p.set("sel", `${view.selection.kind}:${view.selection.id}`);
+  if (CHARTS.includes(view.chart)) p.set("chart", view.chart);
+  if (view.axis === 1) p.set("axis", "north");
+  if (view.tableView) p.set("table", "1");
   if (view.frame) p.set("frame", view.frame);
   if (view.tab && view.tab !== "answer") p.set("tab", view.tab);
   if (view.compare?.a && view.compare?.b) p.set("cmp", `${view.compare.a}..${view.compare.b}`);
@@ -144,6 +148,9 @@ export function parse(search) {
     if (i > 0 && SELECTION_KINDS.includes(kind) && id && id.length <= 200) out.selection = { kind, id };
     else bad("The selection", raw);
   }
+  if (CHARTS.includes(p.get("chart"))) out.chart = p.get("chart");
+  out.axis = p.get("axis") === "north" ? 1 : 0;
+  out.tableView = p.get("table") === "1";
   if (p.has("frame")) {
     const f = p.get("frame");
     if (f && f.length <= 120 && /^[\w.-]+$/.test(f)) out.frame = f; else bad("The time frame", f);

@@ -17,6 +17,9 @@ export class TwinView {
 
   /** candidates: [{obs_id, sha256, detector, mjd, wavelength_um, series}] ; centre {ra, dec}; investigation id or null. */
   setContext({ candidates, centre, investigation, synthetic, pair }) {
+    ++this.generation;
+    this.loading = false;
+    this.stopBlink();
     this.ctx = { candidates: list(candidates).filter((c) => c.sha256), centre, investigation, synthetic };
     const ids = this.ctx.candidates.map((c) => c.obs_id);
     let a = pair?.a, b = pair?.b;

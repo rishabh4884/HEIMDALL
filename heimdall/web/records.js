@@ -1,3 +1,4 @@
+import { reviewFindings } from "./deep-dive.js";
 const escaped = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const h = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => escaped[c]);
 export const list = (x) => Array.isArray(x) ? x : [];
@@ -104,8 +105,10 @@ export function traceView(state, trace) {
     const f = m?.forced || {};
     const footprint = o || list(state.coverage?.observations).find((x) => x.obs_id === id);
     const matching = list(state.claims?.claims).filter((c) => list(c.observations_used).includes(id));
+    const review = reviewFindings(doc).find(finding => finding.kind === "observation" && finding.id === id);
     return `<h3>Observation</h3><p class="mono">${h(id)}</p>
       ${facts([["Detector", m?.detector ?? o?.meta?.detector ?? footprint?.detector], ["MJD", number(m?.mjd ?? o?.meta?.mjd_avg ?? footprint?.t_min_mjd, 6)], ["Wavelength", finite(m?.wavelength_um) ? `${number(m.wavelength_um, 4)} μm` : null], ["Measurement", m?.status ?? f.status], ["Forced flux", finite(f.flux_ujy) ? `${number(f.flux_ujy)} µJy` : null], ["Flux uncertainty", finite(f.flux_sigma_ujy) ? `${number(f.flux_sigma_ujy)} µJy` : null], ["S/N", finite(f.snr) ? number(f.snr) : null], ["Included in run", o?.included == null ? null : o.included ? "Yes" : "No"]])}
+      ${review ? group("Review flags", review.checks.map(check => para(`${check.method}: ${check.why}`)).join("")) : ""}
       ${m ? para("Forced photometry at the requested position is a measurement. Usability and claim strength are assessed separately.") : ""}
       ${[...list(m?.reasons), ...list(o?.exclusion_reasons)].map(para).join("")}
       ${finite(m?.centroid?.ra_deg) && finite(m?.centroid?.dec_deg) ? group("On the sky map", stack([action("Zoom to measured positions", "fit-evidence")])) : ""}

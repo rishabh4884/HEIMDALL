@@ -53,3 +53,9 @@ DR1 Spectral All-Sky Cube: [10.26131/IRSA679](https://doi.org/10.26131/IRSA679).
 ### Object directory
 
 Open **Objects** to find registered targets, saved coordinate investigations (including attempts), saved field runs, or any of the 88 named IAU sky regions. Filter by name or identifier. Selecting a constellation frames its CDS VI/49 boundary on the map and retains a shareable link. Serpens includes both of its separate outlines. The names are available offline. Drawing the boundary requires the reference catalogue in the cache or a connection.
+
+### Deep Dive on the sky
+
+Open **Deep Dive** at the left edge of the map. The review list uses the active record's motion exclusions, rejected light-curve measurements, field reduction exclusions, and candidates ranked WATCH or ATTEND. Select a row with a pointer or keyboard, or drag it onto the sky. An exposure opens at its recorded epoch when one exists. Its readout names the analyses and their recorded reasons. **Inspect evidence** opens the underlying observation or candidate. **Inspect analysis and hypotheses** opens the broader analysis for the current record.
+
+**Save view** pins the investigation version or field run, coordinates, zoom, enabled layers, filters, wavelength plane, time frame, selection, comparison pair and chart settings. Named views stay in this browser at this server address. Open one from any other record, or drag it onto the map. Browser Back returns to the previous context. Opening a view reads existing results and does not queue a new investigation.

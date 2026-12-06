@@ -1,3 +1,4 @@
+import { pinnedQuery, reviewFindings, savedPins, savePin } from "./deep-dive.js";
 import { belongsToRegion, directoryMatch, outlineCamera } from "./directory.js";
 import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
@@ -48,8 +49,8 @@ const measurements = measurementWindow({
   onBlocked: () => { $("window-status").textContent = "The browser blocked the window. Measurements are available here. Allow pop-ups for this workbench to open it separately."; },
 });
 
-function changeChart(kind) { state.chart = kind; renderVisuals(); }
-function toggleTable() { state.tableView = !state.tableView; renderVisuals(); }
+function changeChart(kind) { state.chart = kind; renderVisuals(); syncUrl(false); }
+function toggleTable() { state.tableView = !state.tableView; renderVisuals(); syncUrl(false); }
 
 let cameraTimer;
 function onCamera(view) {
@@ -83,11 +84,12 @@ function updateCompass() {
 // ---------------------------------------------------------------- URL and history
 function viewState() {
   return { record: state.record, camera: sky.view, plane: state.plane, layers: state.layers, filters: state.filters, selection: state.selection,
-    frame: state.frame, tab: state.tab, compare: state.compare, twin: state.twinPair, separated: state.separated };
+    frame: state.frame, tab: state.tab, chart: state.chart, axis: state.axis, tableView: state.tableView, compare: state.compare, twin: state.twinPair, separated: state.separated };
 }
 
+let viewRequest = 0, applyingView = 0;
 function syncUrl(push) {
-  if (!state.booted) return; // the incoming link is applied first; nothing may overwrite it before then
+  if (!state.booted || applyingView) return; // the incoming link is applied first; nothing may overwrite it before then
   const qs = serialize(viewState());
   if (`?${qs}` === location.search) return;
   history[push ? "pushState" : "replaceState"]({ heimdall: 1 }, "", `${location.pathname}?${qs}`);
@@ -96,27 +98,42 @@ function syncUrl(push) {
 addEventListener("popstate", () => applyUrl(parse(location.search), { fromHistory: true }));
 
 async function applyUrl(parsed, { initial = false, fromHistory = false } = {}) {
-  if (parsed.problems.length) notice(parsed.problems.join(" "), "error");
-  if (parsed.plane) setPlane(parsed.plane, { silent: true });
-  state.layers = parsed.layers || Object.fromEntries(LAYERS.map(l => [l, DEFAULT_LAYERS.has(l)]));
-  if (parsed.record?.kind === "constellation" && !parsed.layers) state.layers.constellations = true;
-  if (state.layers.constellations) loadConstellations();
-  state.filters = { ...parsed.filters };
-  state.separated = parsed.separated;
-  state.twinPair = parsed.twin || null;
-  state.compare = parsed.compare || null;
-  const same = sameRecord(parsed.record, state.record);
-  if (!same) await loadRecord(parsed.record || null, { camera: parsed.camera, fromHistory });
-  else if (parsed.camera) sky.setView(parsed.camera.ra, parsed.camera.dec, parsed.camera.span);
-  state.tab = parsed.tab || "answer";
-  state.selection = parsed.selection || null;
-  state.frame = parsed.frame || null;
-  state.trace = []; state.traceIndex = -1;
-  if (state.selection) openTrace(state.selection.kind, state.selection.id, { push: false });
-  if (state.compare) openTrace("compare", `${state.compare.a}..${state.compare.b}`, { push: false, request: () => client.get("/compare", { params: state.compare }) });
-  if (!parsed.record && initial && !parsed.camera) showAllSky();
-  render();
-  if (state.selection && !isVisible(state.selection)) announce("The linked selection is hidden by the current filters.");
+  const request = ++viewRequest;
+  applyingView = request;
+  clearTimeout(cameraTimer);
+  stopPlayback();
+  $("finding-readout").hidden = true;
+  try {
+    if (parsed.problems.length) notice(parsed.problems.join(" "), "error");
+    state.layers = parsed.layers || Object.fromEntries(LAYERS.map(l => [l, DEFAULT_LAYERS.has(l)]));
+    if (parsed.record?.kind === "constellation" && !parsed.layers) state.layers.constellations = true;
+    setPlane(parsed.plane || 2, { silent: true });
+    if (state.layers.constellations) loadConstellations();
+    state.filters = { ...parsed.filters };
+    state.separated = parsed.separated;
+    state.twinPair = parsed.twin || null;
+    state.compare = parsed.compare || null;
+    const same = sameRecord(parsed.record, state.record);
+    if (!same || state.loading) await loadRecord(parsed.record || null, { camera: parsed.camera, fromHistory });
+    else if (parsed.camera) sky.setView(parsed.camera.ra, parsed.camera.dec, parsed.camera.span);
+    if (request !== viewRequest) return false;
+    if (parsed.chart) state.chart = parsed.chart;
+    state.axis = parsed.axis;
+    state.tableView = parsed.tableView;
+    twinKey = null;
+    state.tab = parsed.tab || "answer";
+    state.selection = parsed.selection || null;
+    state.frame = parsed.frame || null;
+    state.trace = []; state.traceIndex = -1;
+    if (state.selection) openTrace(state.selection.kind, state.selection.id, { push: false });
+    if (state.compare) openTrace("compare", `${state.compare.a}..${state.compare.b}`, { push: false, request: () => client.get("/compare", { params: state.compare }) });
+    if (!parsed.record && initial && !parsed.camera) showAllSky();
+    render();
+    if (state.selection && !isVisible(state.selection)) announce("The linked selection is hidden by the current filters.");
+    return true;
+  } finally {
+    if (applyingView === request) applyingView = 0;
+  }
 }
 
 const sameRecord = (a, b) => (a?.kind || null) === (b?.kind || null) && (a?.id || JSON.stringify(a?.field || null)) === (b?.id || JSON.stringify(b?.field || null));
@@ -124,6 +141,7 @@ const sameRecord = (a, b) => (a?.kind || null) === (b?.kind || null) && (a?.id |
 // ---------------------------------------------------------------- records
 async function loadRecord(record, { camera = null, fromHistory = false, push = false } = {}) {
   const gen = ++state.gen;
+  $("finding-readout").hidden = true;
   openPanel(record && record.kind !== "constellation" ? "investigations" : "none");
   stopPlayback();
   Object.assign(state, { record, doc: null, claims: null, patterns: null, versions: null, attempt: null, map: null, coverage: null, panelErrors: {},
@@ -228,6 +246,7 @@ async function addNote(form) {
 }
 
 function openRecord(kind, id, extra = {}) {
+  ++viewRequest; applyingView = 0;
   state.compare = null;
   if (!kind) return loadRecord(null, { push: true });
   return loadRecord(kind === "field" ? { kind, field: extra.field } : { kind, id }, { push: true });
@@ -515,6 +534,7 @@ function selectVisible() {
 }
 
 function select(kind, id) {
+  $("finding-readout").hidden = true;
   state.selection = { kind, id };
   if (kind === "source") state.chart = "spectrum";
   openTrace(kind, id, { push: true });
@@ -754,6 +774,140 @@ function renderInspector() {
 
 function groupName(id) { return state.groups.find(g => g.id === id)?.name || id; }
 
+const diveEntries = new Map();
+
+function diveRow(key, title, detail, identity, saved = false) {
+  return `<div class="dive-item"><button type="button" data-dive-key="${h(key)}" title="Open on the sky or drag to the map"><strong>${h(title)}</strong><span>${h(detail)}</span><small>${h(identity)}</small></button>${saved ? `<button type="button" class="text-button" data-forget="${h(key)}" aria-label="Remove saved view ${h(title)}">Remove</button>` : ""}</div>`;
+}
+
+function renderDive() {
+  diveEntries.clear();
+  const doc = state.doc;
+  const pinned = pinnedQuery(doc, viewState());
+  $("save-view").querySelector("button").disabled = !pinned || state.loading;
+  $("dive-analysis").hidden = !doc;
+  $("dive-subject").textContent = doc?.target?.name || doc?.run_id || "";
+  const flags = reviewFindings(doc);
+  $("dive-findings").innerHTML = flags.map(flag => {
+    const key = JSON.stringify([noteRecord(), flag.kind, flag.id]);
+    diveEntries.set(key, { flag });
+    return diveRow(key, flag.title, flag.detail, flag.id);
+  }).join("") || empty(doc ? "No review flags in this saved analysis." : "Open a target or field run to inspect its findings.");
+  try {
+    $("saved-views").innerHTML = savedPins(localStorage).map(pin => {
+      const v = parse(pin.query);
+      const detail = [v.selection?.id, v.frame && `Epoch ${v.frame}`, `Plane ${v.plane || 2}`].filter(Boolean).join(" · ");
+      diveEntries.set(pin.key, { pin });
+      return diveRow(pin.key, pin.title, detail, v.record.id, true);
+    }).join("") || empty("Views saved in this browser appear here.");
+  } catch { $("saved-views").innerHTML = empty("Browser storage is unavailable. Use Copy link to keep this view.", true); }
+}
+
+function flagQuery(flag) {
+  const view = viewState();
+  const epoch = flag.kind === "observation" ? buildEpochs(epochRows()).find(e => e.observations.some(o => o.obs_id === flag.id)) : null;
+  const centre = fieldCenter();
+  const camera = flag.camera || (centre ? { ra: centre.ra, dec: centre.dec, span: Math.max(.12, 2.5 * centre.radius) } : null);
+  return pinnedQuery(state.doc, { ...view, camera, filters: {}, layers: { ...view.layers, reference: true, coverage: true, detections: true, candidates: true },
+    selection: { kind: flag.kind, id: flag.id }, frame: epoch?.id, tab: "evidence", separated: false, compare: null, twin: null });
+}
+
+async function restoreDive(key) {
+  const entry = diveEntries.get(key);
+  if (!entry) return;
+  const query = entry.pin?.query || flagQuery(entry.flag);
+  const parsed = parse(query);
+  if (!parsed.record || parsed.problems.length) return notice("This view could not be opened.", "error");
+  syncUrl(false);
+  // Only the parsed scientific fields are allowed back into the address bar.
+  const path = `${location.pathname}?${serialize(parsed)}`;
+  if (location.pathname + location.search !== path) history.pushState({ heimdall: 1 }, "", path);
+  openTray(null);
+  if (!await applyUrl(parsed, { fromHistory: true })) return;
+  syncUrl(false);
+  if (state.error) { openPanel("investigations"); return; }
+  openPanel("none");
+  $("sky").focus({ preventScroll: true });
+  const flag = entry.flag || reviewFindings(state.doc).find(f => f.kind === parsed.selection?.kind && f.id === parsed.selection.id);
+  if (flag) {
+    const box = $("finding-readout");
+    box.querySelector("strong").textContent = flag.title;
+    box.querySelector("span").textContent = flag.detail;
+    box.hidden = false;
+  }
+  announce(flag ? `${flag.title}. ${flag.detail}` : `Restored ${entry.pin.title}.`);
+}
+
+function bindDive() {
+  const panel = $("deep-dive-panel"), stage = $("map-stage"), workspace = document.querySelector(".workspace");
+  let gesture = null;
+  let suppressClick = false;
+  function endDrag() {
+    gesture = null;
+    delete workspace.dataset.dragging;
+    delete stage.dataset.drop;
+  }
+  panel.addEventListener("click", e => {
+    if (suppressClick && e.detail > 0) { suppressClick = false; return; }
+    const entry = e.target.closest("[data-dive-key], [data-forget]");
+    if (!entry) return;
+    if (entry.hasAttribute("data-dive-key")) return restoreDive(entry.dataset.diveKey);
+    const pin = diveEntries.get(entry.dataset.forget)?.pin;
+    if (!pin) return;
+    try { localStorage.removeItem(pin.key); renderDive(); $("dive-status").textContent = `Removed “${pin.title}” from saved views.`; }
+    catch { $("dive-status").textContent = "Browser storage is unavailable."; }
+  });
+  $("save-view").onsubmit = e => {
+    e.preventDefault();
+    const name = $("view-name").value.trim() || [state.doc?.target?.name || noteRecord(), state.selection?.id].filter(Boolean).join(" · ");
+    try {
+      savePin(localStorage, name, pinnedQuery(state.doc, viewState()));
+      renderDive();
+      $("view-name").value = "";
+      $("dive-status").textContent = `Saved “${name}” in this browser.`;
+    } catch (err) { $("dive-status").textContent = `View could not be saved. ${err.message}`; }
+  };
+  $("dive-analysis").onclick = () => { openPanel("investigations"); setTab("deeper"); };
+  $("finding-dismiss").onclick = () => { $("finding-readout").hidden = true; $("sky").focus(); };
+  $("finding-evidence").onclick = () => {
+    $("finding-readout").hidden = true;
+    openPanel("investigations");
+    if (state.selection) openTrace(state.selection.kind, state.selection.id);
+    $("inspector").focus({ preventScroll: true });
+  };
+  panel.addEventListener("pointerdown", e => {
+    const el = e.target.closest("[data-dive-key]");
+    if (!el || e.button !== 0 || !e.isPrimary) return;
+    suppressClick = false;
+    gesture = { id: e.pointerId, key: el.dataset.diveKey, x: e.clientX, y: e.clientY, active: false };
+
+  });
+  const overSky = e => document.elementFromPoint(e.clientX, e.clientY) === $("sky");
+  window.addEventListener("pointermove", e => {
+    if (gesture?.id !== e.pointerId) return;
+    if (!gesture.active && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < 8) return;
+    if (!gesture.active) panel.setPointerCapture(e.pointerId);
+    gesture.active = true;
+    suppressClick = true;
+    workspace.dataset.dragging = "true";
+    stage.dataset.drop = String(overSky(e));
+  });
+  window.addEventListener("pointerup", e => {
+    if (gesture?.id !== e.pointerId) return;
+    const key = gesture.active && overSky(e) ? gesture.key : null;
+    endDrag();
+    if (key) restoreDive(key);
+  });
+  window.addEventListener("pointercancel", e => { if (gesture?.id === e.pointerId) endDrag(); });
+  window.addEventListener("blur", endDrag);
+  window.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !gesture?.active) return;
+    e.stopImmediatePropagation();
+    endDrag();
+  }, true);
+  window.addEventListener("storage", () => { if (workspace.dataset.panel === "deep-dive") renderDive(); });
+}
+
 function renderLibrary() {
   for (const b of $("library-tabs").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.library === state.library);
   const current = state.doc?.target?.target_id || state.record?.id;
@@ -813,6 +967,7 @@ function render() {
   renderInspector();
   renderVisuals();
   renderLibrary();
+  if (document.querySelector(".workspace").dataset.panel === "deep-dive") renderDive();
 }
 
 function setTab(tab) {
@@ -827,6 +982,7 @@ function setTab(tab) {
 function openPanel(panel) {
   const ws = document.querySelector(".workspace");
   ws.dataset.panel = panel;
+  if (panel === "deep-dive") renderDive();
   for (const b of document.querySelectorAll(".map-tools [data-panel]")) b.setAttribute("aria-expanded", b.dataset.panel === panel);
   twin.show(panel === "twin");
   if (panel === "charts") renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r));
@@ -1112,8 +1268,8 @@ function runAction(el) {
     case "run": close(); return openRecord("run", id);
     case "tab": return setTab(id);
     case "judge": close(); return openRecord("target", "NASA-02");
-    case "chart": state.chart = id; openPanel("charts"); return renderVisuals();
-    case "axis": state.axis = Number(id); return renderVisuals();
+    case "chart": openPanel("charts"); return changeChart(id);
+    case "axis": state.axis = Number(id); syncUrl(false); return renderVisuals();
     case "fit-evidence": focusField(true); return $("sky").focus({ preventScroll: true });
     case "observation": case "candidate": case "source": case "detection": close(); return select(kind, id);
     case "lookup": return openTrace(kind, id, { request: () => client.get("/evidence/lookup", { params: id.length === 64 ? { sha256: id } : { obs_id: id } }) });
@@ -1163,6 +1319,7 @@ async function showPreview(sha) {
 }
 
 function bind() {
+  bindDive();
   document.addEventListener("click", (e) => {
     const ov = e.target.closest("[data-overlap]");
     if (ov) {

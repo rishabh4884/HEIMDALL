@@ -173,6 +173,46 @@ try {
     assert((await text("#record")).includes("Boundary outlines2"), "both Serpens outlines should be counted");
     assert(posts.length === 0, "opening a published boundary must not POST");
   });
+  await check("Deep Dive drops a real exclusion onto its epoch and opens the recorded reasons", async () => {
+    await go("/?target=NASA-02");
+    await click('button[data-panel="deep-dive"]');
+    const flag = "#dive-findings [data-dive-key]";
+    await waitFor(`document.querySelector("${flag}")`);
+    await shot("deep-dive-review");
+    const start = await evaluate(`const r=document.querySelector("${flag}").getBoundingClientRect(); return {x:r.x+r.width/2, y:r.y+r.height/2}`);
+    const end = { x: start.x - 530, y: start.y + 80 };
+    const mouse = (type, point, buttons) => send("Input.dispatchMouseEvent", { type, ...point, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
+    await mouse("mouseMoved", start, 0);
+    await mouse("mousePressed", start, 1);
+    for (let i = 1; i <= 12; i++) {
+      await mouse("mouseMoved", { x: start.x + (end.x-start.x)*i/12, y: start.y + (end.y-start.y)*i/12 }, 1);
+      await sleep(18);
+    }
+    await mouse("mouseReleased", end, 0);
+    await waitFor('!document.querySelector("#finding-readout").hidden && location.search.includes("frame=") && location.search.includes("version=")');
+    assert((await text("#finding-readout")).includes("Motion fit"), "reason missing on the sky");
+    await click("#finding-evidence");
+    assert((await text("#record")).includes("Review flags"), "trace lost the recorded exclusion");
+    assert(posts.length === 0, "opening a review flagged a write");
+  });
+  await check("a named Deep Dive view reopens its pinned version after navigation and reload", async () => {
+    await click('button[data-panel="deep-dive"]');
+    await evaluate('document.querySelector("#view-name").value="Excluded exposure"; document.querySelector("#save-view").requestSubmit()');
+    const pin = '#saved-views [data-dive-key]';
+    await waitFor(`document.querySelector("${pin}")`);
+    const expected = await evaluate('return location.search');
+    await go("/?target=NASA-01");
+    await click('button[data-panel="deep-dive"]');
+    await evaluate(`document.querySelector("${pin}").focus()`);
+    await press("Enter");
+    await waitFor('!document.querySelector("#finding-readout").hidden && location.search.includes("NASA-02")');
+    assert((await evaluate('return location.search')) === expected, "saved view drifted from the pinned state");
+    await evaluate("history.back()");
+    await waitFor('document.querySelector("#title").textContent.includes("Barnard") && location.search.includes("target=NASA-01")');
+    await click('button[data-panel="deep-dive"]');
+    await click("#saved-views [data-forget]");
+    assert(!(await evaluate(`return !!document.querySelector("${pin}")`)), "remove failed");
+  });
   await check("saved target NASA-02: gated quick answer, headline claim, status separation", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector("#qa-title") && !document.querySelector("#record").textContent.includes("Loading the gated")`);
