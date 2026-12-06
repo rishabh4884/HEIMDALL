@@ -646,6 +646,18 @@ try {
     await dragToSky("#auto-review [data-dive-key]");
     await waitFor('document.querySelector("#finding-readout").checkVisibility()');
     assert((await text("#finding-readout")).includes("First fitted exposure after"), "automatic row lost its finding");
+    await waitFor('document.querySelector("#comparison-info").textContent.includes("3 of 3")');
+    await click("#frame-controls");
+    await waitFor('[...document.querySelectorAll(".control-point")].filter(b=>b.checkVisibility()).length === 3');
+    await waitFor('[...document.querySelectorAll(".control-point")].every(b => {const r=b.getBoundingClientRect(); return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === b})');
+    await click('.control-point[data-control="1"]');
+    assert((await text("#comparison-info")).includes("Reconstructed from cached Gaia DR3") && (await text("#comparison-info")).includes("reduced χ²"), "missing star provenance or fit");
+    assert(await evaluate('return document.querySelector(\'.comparison-choices [data-control="1"]\').getAttribute("aria-pressed")==="true"'), "map and readout disagree");
+    await shot("exposure-comparison-stars");
+    const starLink = await evaluate('return location.pathname + location.search');
+    assert(new URL(starLink, BASE).searchParams.get("star") === "6412594259800093568", "link lost the exact Gaia source ID");
+    await go(starLink);
+    await waitFor('document.querySelector("#comparison-info").textContent.includes("Star B · Gaia DR3 6412594259800093568")');
     await click("#finding-report");
     await waitFor('document.querySelector("#record .sampling-diagram")');
     assert((await text("#record")).includes("Exposures without a comparison (11)"), "missing skipped fits");
@@ -796,6 +808,20 @@ try {
     await send("Emulation.clearDeviceMetricsOverride");
     assert(overflow <= 1, `horizontal overflow ${overflow}px`);
     return "ok";
+  });
+  await check("narrow sky fits all reference stars above the active readout", async () => {
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    try {
+      await go("/?target=NASA-02");
+      await click('button[data-panel="deep-dive"]');
+      await waitFor('document.querySelector("#auto-review [data-dive-key]")');
+      await click("#auto-review [data-dive-key]");
+      await waitFor('document.querySelector("#frame-controls").checkVisibility()');
+      await click("#frame-controls");
+      await waitFor('[...document.querySelectorAll(".control-point")].filter(b => {const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b}).length === 3');
+      assert(await evaluate('return document.querySelector(".map-tools").getBoundingClientRect().bottom < document.querySelector("#finding-readout").getBoundingClientRect().top'), "map toolbar overlaps the exposure readout");
+      await shot("mobile-comparison-stars");
+    } finally { await send("Emulation.clearDeviceMetricsOverride"); }
   });
   await check("pan responsiveness (frame times while dragging)", async () => {
     await send("Page.bringToFront");

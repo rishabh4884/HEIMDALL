@@ -72,7 +72,9 @@ Open **Deep Dive** on a saved target to inspect its image fits and the timing of
 
 **Motion sampling.** The bracket in the timeline marks the longest interval between exposures used in the saved motion fit. Select the before or after exposure for its recorded time and wavelength, or **Compare endpoint images** to align the two specific products. Difference imaging uses the existing comparability checks. A gap describes sampling of the fitted track and can include visits excluded from that fit.
 
-**Requested reviews.** Pick image fits, motion sampling, or both, and choose **Run review**. The server saves the result with its investigation version, scope and method. Repeating the same request retrieves that result. Select or drag its row from any target to restore the evidence. A copied link or named view retains the review identity. Automatic inspection reads the saved measurements without adding a server record.
+**Comparison stars on the sky.** Expand an image fit and choose **Show target and comparison stars**. A, B and C match the three rows in its table. Select a map marker or a star in the readout for the Gaia DR3 source ID, reduced χ², signal-to-noise, measured wavelength and coordinate origin. **Frame target and stars** fits the available positions in view. New measurements store the position used for forced photometry. For an older measurement, the workbench can propagate the same source ID to the exposure date using the cached response for that investigation’s recorded Gaia field query. Both are predicted positions. A missing coordinate leaves the star’s measurements accessible in the readout.
+
+**Requested reviews.** Pick image fits, motion sampling, or both, and choose **Run review**. The server saves the result with its investigation version, scope and method. Repeating the same request retrieves that result. Select or drag its row from any target to restore the evidence. A copied link or named view retains the review identity and the selected comparison star. Automatic inspection reads the saved measurements without adding a server record.
 
 ### Cadence sensitivity
 

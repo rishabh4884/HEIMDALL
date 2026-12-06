@@ -1,4 +1,4 @@
-import { firstReviewExposure, reportFinding, reviewScopes, pinnedQuery, reviewFindings, savedPins, savePin } from "./deep-dive.js";
+import { comparisonStars, firstReviewExposure, reportFinding, reviewScopes, pinnedQuery, reviewFindings, savedPins, savePin } from "./deep-dive.js";
 import { belongsToRegion, directoryMatch, outlineCamera } from "./directory.js";
 import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
@@ -87,7 +87,7 @@ function viewState() {
   const report = state.reviewFocus?.report || (state.trace[state.traceIndex]?.kind === "exposure-review" ? state.trace[state.traceIndex].data : null);
   return { record: state.record, camera: sky.view, plane: state.plane, layers: state.layers, filters: state.filters, selection: state.selection,
     frame: state.frame, tab: state.tab, chart: state.chart, axis: state.axis, tableView: state.tableView, compare: state.compare, twin: state.twinPair,
-    review: report && reviewKey(report), separated: state.separated };
+    review: report && reviewKey(report), control: state.reviewFocus?.controlId, separated: state.separated };
 }
 
 let viewRequest = 0, applyingView = 0;
@@ -142,7 +142,7 @@ async function applyUrl(parsed, { initial = false, fromHistory = false, report =
         const flag = parsed.selection?.kind === "observation" && reportFinding(report, state.doc, parsed.selection.id);
         if (flag && isVisible(state.selection)) {
           openPanel("none");
-          showFinding(flag, report);
+          showFinding(flag, report, parsed.control);
           if (parsed.twin) openReviewPair(report, parsed.twin);
         } else openReviewReport(report);
       } catch (err) {
@@ -972,14 +972,25 @@ function clearFinding() {
   state.reviewFocus = null;
   $("finding-readout").hidden = true;
   $("finding-anchor").hidden = true;
+  $("comparison-readout").hidden = true;
+  $("comparison-stars").replaceChildren();
+  $("comparison-stars").hidden = true;
 }
 
 function positionFinding() {
   const el = $("finding-anchor");
+  const geometry = sky.geometry();
+  for (const button of $("comparison-stars").children) {
+    const star = state.reviewFocus?.stars?.[Number(button.dataset.control)];
+    if (!star?.position) { button.hidden = true; continue; }
+    const [x, y] = sky.xy(star.position.ra_deg, star.position.dec_deg, geometry);
+    button.hidden = x < 15 || y < 15 || x > geometry.w - 15 || y > geometry.h - 15;
+    button.style.left = `${x}px`;
+    button.style.top = `${y}px`;
+  }
   const anchor = state.reviewFocus?.flag.anchor;
   el.hidden = true;
   if (!anchor) return;
-  const geometry = sky.geometry();
   const [x, y] = sky.xy(anchor.ra, anchor.dec, geometry);
   if (x < 8 || y < 26 || x > geometry.w - 8 || y > geometry.h - 26) return;
   el.textContent = anchor.label;
@@ -1040,8 +1051,13 @@ async function restoreEntry(entry) {
   return true;
 }
 
-function showFinding(flag, report = null) {
+function showFinding(flag, report = null, controlId = null) {
   state.reviewFocus = { flag, frame: state.frame, report };
+  const fit = report?.image_fit?.ranked.find(row => row.obs_id === flag.id);
+  if (fit) {
+    state.reviewFocus.controlId = fit.controls.some(c => c.gaia_source_id === controlId) ? controlId : null;
+    loadComparisonStars(state.reviewFocus, fit);
+  }
   $("finding-report").hidden = !report;
   positionFinding();
   updateFindingBand();
@@ -1054,6 +1070,85 @@ function showFinding(flag, report = null) {
   box.querySelector("span").textContent = flag.detail;
   box.hidden = false;
   announce(`${flag.title}. ${flag.detail}`);
+}
+
+async function loadComparisonStars(focus, fit) {
+  const panel = $("comparison-readout"), markers = $("comparison-stars");
+  panel.hidden = false;
+  markers.replaceChildren();
+  panel.querySelector(".comparison-choices").replaceChildren();
+  $("frame-controls").hidden = true;
+  $("comparison-info").textContent = "Locating the three comparison stars…";
+  const version = focus.report.investigation_id, obs = focus.flag.id;
+  let coordinates, error;
+  try { coordinates = await client.get(`/investigations/${version}/control-positions`, {params: {obs_id: obs}}); }
+  catch (err) { error = describe(err).message; }
+  if (state.reviewFocus !== focus) return;
+  const stars = focus.stars = comparisonStars(fit, coordinates, version, obs);
+  const count = stars.filter(s => s.position).length;
+  stars.forEach((star, i) => {
+    const choice = document.createElement("button");
+    choice.type = "button";
+    choice.dataset.control = String(i);
+    choice.textContent = `Star ${star.letter}`;
+    choice.setAttribute("aria-label", `Inspect comparison star ${star.letter}, Gaia DR3 ${star.gaia_source_id}`);
+    choice.setAttribute("aria-pressed", "false");
+    panel.querySelector(".comparison-choices").append(choice);
+    if (star.position) {
+      const point = choice.cloneNode(true);
+      point.className = "control-point";
+      point.textContent = star.letter;
+      point.title = choice.getAttribute("aria-label");
+      markers.append(point);
+    }
+  });
+  markers.hidden = !count;
+  $("frame-controls").hidden = !count || !focus.flag.anchor;
+  $("comparison-info").textContent = error ? `Sky positions unavailable. ${error}` :
+    `${count} of ${stars.length} comparison stars located at the exposure date. Select a star for its fit.`;
+  if (focus.controlId) showComparisonStar(stars.find(s => s.gaia_source_id === focus.controlId));
+  positionFinding();
+}
+
+function inspectComparisonStar(e) {
+  const button = e.target.closest("[data-control]");
+  const star = state.reviewFocus?.stars?.[button?.dataset.control];
+  if (!star) return;
+  state.reviewFocus.controlId = star.gaia_source_id;
+  showComparisonStar(star);
+  syncUrl(true);
+}
+
+function showComparisonStar(star) {
+  for (const b of document.querySelectorAll("#comparison-readout [data-control], #comparison-stars [data-control]")) {
+    b.setAttribute("aria-pressed", String(state.reviewFocus.stars[b.dataset.control] === star));
+  }
+  const p = star.position;
+  const location = p ? `${p.origin}. RA ${p.ra_deg.toFixed(6)}°, Dec ${p.dec_deg.toFixed(6)}°.` : "No position available for this exposure.";
+  $("comparison-info").textContent = `Star ${star.letter} · Gaia DR3 ${star.gaia_source_id} · reduced χ² ${number(star.chi2_red)} · S/N ${number(star.snr)} · ${number(star.wavelength_um, 4)} µm. ${location}`;
+}
+
+function frameComparisonStars() {
+  const focus = state.reviewFocus, anchor = focus?.flag.anchor;
+  if (!anchor || !focus.stars?.length) return;
+  openPanel("none");
+  sky.setView(anchor.ra, anchor.dec, .12);
+  const g = sky.geometry();
+  const canvas = $("sky").getBoundingClientRect();
+  const tools = document.querySelector(".map-tools").getBoundingClientRect();
+  const readout = $("finding-readout").getBoundingClientRect();
+  const toolbarAbove = tools.width > .8 * g.w;
+  const left = toolbarAbove ? 24 : Math.min(g.w * .38, Math.max(24, tools.right - canvas.left + 24));
+  const right = g.w - 35, top = toolbarAbove ? tools.bottom - canvas.top + 24 : 98;
+  const bottom = Math.max(top + 40, readout.top - canvas.top - 66);
+  const points = [[g.cx, g.cy], ...focus.stars.filter(s => s.position).map(s => sky.xy(s.position.ra_deg, s.position.dec_deg, g))];
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const xmin = Math.min(...xs), xmax = Math.max(...xs), ymin = Math.min(...ys), ymax = Math.max(...ys);
+  const scale = Math.max(.1, (xmax - xmin) / (right - left), (ymax - ymin) / (bottom - top));
+  const centre = sky.world((xmin + xmax) / 2 + scale * (g.cx - (left + right) / 2),
+    (ymin + ymax) / 2 + scale * (g.cy - (top + bottom) / 2), g) || [anchor.ra, anchor.dec];
+  sky.setView(...centre, .12 * scale);
+  syncUrl(true);
 }
 
 function openSensitivity(period, amplitude) {
@@ -1093,6 +1188,9 @@ function bindDive() {
     } catch (err) { $("dive-status").textContent = `View could not be saved. ${err.message}`; }
   };
   bindReviews();
+  $("comparison-readout").addEventListener("click", inspectComparisonStar);
+  $("comparison-stars").addEventListener("click", inspectComparisonStar);
+  $("frame-controls").onclick = frameComparisonStars;
   $("dive-sensitivity").onclick = () => openSensitivity(30, 5);
   $("dive-analysis").onclick = () => { openPanel("investigations"); setTab("deeper"); };
   new ResizeObserver(positionFinding).observe($("sky"));

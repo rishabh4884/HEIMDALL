@@ -82,8 +82,14 @@
         <div class="map-stage" id="map-stage">
           <canvas id="sky" tabindex="0" role="application" aria-roledescription="interactive sky map" aria-label="Interactive ICRS sky map. Arrow keys pan, plus and minus zoom. Use the edge tools to inspect plotted records." aria-describedby="map-description"></canvas>
           <button id="finding-anchor" type="button" hidden></button>
+          <div id="comparison-stars" aria-label="Comparison star positions" role="group" hidden></div>
           <section id="finding-readout" aria-label="Active review finding" hidden>
             <strong></strong><span></span><small id="finding-band"></small>
+            <div id="comparison-readout" hidden>
+              <div class="comparison-choices" aria-label="Comparison stars used in the fit" role="group"></div>
+              <p id="comparison-info" aria-live="polite"></p>
+              <button type="button" id="frame-controls" class="text-button" hidden>Frame target and stars</button>
+            </div>
             <div class="finding-actions">
               <button type="button" id="finding-evidence" class="text-button">Inspect evidence</button>
               <button class="text-button" type="button" id="finding-report" hidden>Review report</button>

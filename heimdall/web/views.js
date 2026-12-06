@@ -362,8 +362,8 @@ export function exposureReviewView(report, doc) {
       para("For each exposure, the model selects three Gaia stars closest in signal-to-noise within the same passband. It flags a target fit above all three controls and at least twice their median reduced χ².") +
       para(fit.limitation) + fit.ranked.map(x => details(`${x.obs_id} · ${x.ratio.toFixed(2)}× control median${x.flagged ? " · flagged" : ""}`,
         facts([["Target reduced χ²", number(x.target_chi2_red, 3)], ["Target signal-to-noise", number(x.target_snr)], ["Eligible comparison stars", x.n_matched]]) +
-        table(["Gaia DR3 source", "Signal-to-noise", "Wavelength (µm)", "Reduced χ²"], x.controls.map(c => [h(c.gaia_source_id), number(c.snr), number(c.wavelength_um, 4), number(c.chi2_red, 3)])) +
-        action("Show this exposure on the sky", "review-exposure", x.obs_id))).join("") +
+        table(["Star", "Gaia DR3 source", "Signal-to-noise", "Wavelength (µm)", "Reduced χ²"], x.controls.map((c, i) => [String.fromCharCode(65 + i), h(c.gaia_source_id), number(c.snr), number(c.wavelength_um, 4), number(c.chi2_red, 3)])) +
+        action("Show target and comparison stars", "review-exposure", x.obs_id))).join("") +
       (fit.skipped.length ? details(`Exposures without a comparison (${fit.skipped.length})`, table(["Exposure", "Reason"], fit.skipped.map(x => [skyButton(x.obs_id), h(x.reason)]))) : "")));
   }
   output.push(details("Method and source record", json({ version: report.method_version, investigation: report.investigation_id, scope: report.scope, review: report.review_id })));

@@ -263,3 +263,17 @@ test("opening a review prioritises flagged fits, then gap evidence, then measure
   assert.equal(firstReviewExposure(report), "B");
   assert.equal(firstReviewExposure({}), null);
 });
+
+test("comparison markers keep Gaia IDs exact and reject coordinates from another exposure", async () => {
+  const { comparisonStars } = await import("../heimdall/web/deep-dive.js");
+  const id = "6412596458823395328";
+  const fit = {controls: [{gaia_source_id: id}, {gaia_source_id: "6412596458823395329"}]};
+  const position = {gaia_source_id: id, ra_deg: 0, dec_deg: 0};
+  const result = {positions: [position], investigation_id: "v", obs_id: "img"};
+  const [a, b] = comparisonStars(fit, result, "v", "img");
+  assert.deepEqual(a.position, position);
+  assert.equal(b.letter, "B");
+  assert.equal(b.position, null);
+  assert.equal(comparisonStars(fit, result, "v", "other")[0].position, null);
+  assert.equal(comparisonStars(fit, result, "old", "img")[0].position, null);
+});

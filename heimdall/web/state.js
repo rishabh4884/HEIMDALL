@@ -90,7 +90,10 @@ export function serialize(view) {
   if (view.axis === 1) p.set("axis", "north");
   if (view.tableView) p.set("table", "1");
   if (view.frame) p.set("frame", view.frame);
-  if (r?.kind === "version" && PATTERNS.review.test(view.review)) p.set("review", view.review);
+  if (r?.kind === "version" && PATTERNS.review.test(view.review)) {
+    p.set("review", view.review);
+    if (view.selection?.kind === "observation" && view.control && /^[\w.-]{1,64}$/.test(view.control)) p.set("star", view.control);
+  }
   if (view.tab && view.tab !== "answer") p.set("tab", view.tab);
   if (view.compare?.a && view.compare?.b) p.set("cmp", `${view.compare.a}..${view.compare.b}`);
   if (view.twin?.a && view.twin?.b) p.set("twin", `${view.twin.a},${view.twin.b}`);
@@ -164,6 +167,11 @@ export function parse(search) {
     const id = p.get("review");
     if (out.record?.kind === "version" && PATTERNS.review.test(id)) out.review = id;
     else bad("The version-linked exposure review", id);
+  }
+  if (p.has("star")) {
+    const id = p.get("star");
+    if (out.review && out.selection?.kind === "observation" && /^[\w.-]{1,64}$/.test(id)) out.control = id;
+    else bad("The comparison star", id);
   }
   if (p.has("cmp")) {
     const [a, b] = p.get("cmp").split("..");

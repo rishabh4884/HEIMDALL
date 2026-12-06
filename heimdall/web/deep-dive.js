@@ -110,3 +110,12 @@ export function firstReviewExposure(report) {
   const fit = rows(report.image_fit?.ranked);
   return fit.find(x => x.flagged)?.obs_id || report.motion_sampling?.to_obs || fit[0]?.obs_id || null;
 }
+
+export function comparisonStars(fit, coordinates, version, observation) {
+  const same = coordinates?.investigation_id === version && coordinates?.obs_id === observation;
+  const positions = new Map((same ? rows(coordinates.positions) : []).map(p => [p.gaia_source_id, p]));
+  return rows(fit?.controls).map((control, i) => {
+    const position = positions.get(control.gaia_source_id);
+    return { ...control, letter: String.fromCharCode(65 + i), position: validPosition(position) ? position : null };
+  });
+}
