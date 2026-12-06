@@ -22,7 +22,13 @@ export function reviewFindings(doc) {
   const observations = new Map();
   function flag(id, method, why) {
     if (!id) return;
-    if (!observations.has(id)) observations.set(id, { kind: "observation", id, camera: cameraAt(measurements.get(id)?.expected, .12) || camera, checks: [] });
+    if (!observations.has(id)) {
+      const measurement = measurements.get(id);
+      const expected = cameraAt(measurement?.expected, .12);
+      observations.set(id, { kind: "observation", id, camera: expected || camera, checks: [],
+        anchor: expected ? { ra: expected.ra, dec: expected.dec, label: "Predicted target position" } : null,
+        detector: measurement?.detector, wavelength: measurement?.wavelength_um });
+    }
     observations.get(id).checks.push({ method, why });
   }
   for (const x of rows(doc.analyses?.motion?.excluded)) flag(x.obs_id, "Motion fit", reasons(x.reasons) || "The saved fit excludes this exposure.");
@@ -37,6 +43,7 @@ export function reviewFindings(doc) {
   const candidates = rows(doc.candidates).filter(c => c.candidate_id && ["ATTEND", "WATCH"].includes(c.candidate?.attention_level));
   candidates.sort((a, b) => (a.follow_up?.rank ?? Infinity) - (b.follow_up?.rank ?? Infinity));
   return [...candidates.map(c => ({ kind: "candidate", id: c.candidate_id, camera: cameraAt(c.position, .06),
+    anchor: validPosition(c.position) ? { ra: c.position.ra_deg, dec: c.position.dec_deg, label: "Candidate position" } : null,
     title: `${c.candidate.attention_level === "ATTEND" ? "Priority review" : "Watch"} · ${clean(c.kind) || "candidate"}`,
     detail: c.candidate.attention_reason?.note || c.explanation || `Saved field assessment: ${clean(c.candidate.attention_level)}.` })), ...flags];
 }

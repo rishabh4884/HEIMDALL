@@ -30,10 +30,11 @@ export function planesInRange(wavelengths, lo, hi) {
  * Measurement marks for the strip: each saved measurement at its own calibrated wavelength and detector.
  * They are deliberately not snapped to a cube plane: a plane is survey imagery, a mark is a target measurement.
  */
-export function measurementMarks(measurements = []) {
+export function measurementMarks(measurements = [], lightCurve = []) {
+  const eligibility = new Map(lightCurve.map(p => [p.obs_id, p.usable]));
   return measurements.filter((m) => Number.isFinite(m?.wavelength_um) && Number.isInteger(m?.detector)).map((m) => ({
     obs_id: m.obs_id, detector: m.detector, wavelength: m.wavelength_um, bandwidth: Number.isFinite(m.bandwidth_um) ? m.bandwidth_um : null,
-    usable: m.status === "MEASURED" || m.usable === true, source: m.wavelength_source || "measurement record",
+    usable: eligibility.get(m.obs_id) ?? m.usable ?? null, source: m.wavelength_source || "measurement record",
   }));
 }
 
@@ -65,4 +66,14 @@ export function fractionalChannel(wavelength, detector, wavelengths) {
   if (wavelength <= w[0]) return (wavelength - w[0]) / (2 * half0);
   for (let i = 0; i < CHANNELS - 1; i++) if (wavelength <= w[i + 1]) return i + (wavelength - w[i]) / (w[i + 1] - w[i]);
   return CHANNELS - 1 + (wavelength - w[CHANNELS - 1]) / (2 * half1);
+}
+
+/** Display mosaic channel closest to a calibrated exposure wavelength on the same detector. */
+export function exposurePlane(wavelength, detector, wavelengths) {
+  if (!Number.isInteger(detector)) return null;
+  const channel = fractionalChannel(wavelength, detector, wavelengths);
+  if (!Number.isFinite(channel)) return null;
+  const index = Math.max(0, Math.min(CHANNELS - 1, Math.round(channel)));
+  const plane = (detector - 1) * CHANNELS + index + 1;
+  return BLANK.has(plane) ? null : plane;
 }

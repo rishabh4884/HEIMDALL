@@ -81,7 +81,8 @@
         </div>
         <div class="map-stage" id="map-stage">
           <canvas id="sky" tabindex="0" role="application" aria-roledescription="interactive sky map" aria-label="Interactive ICRS sky map. Arrow keys pan, plus and minus zoom. Use the edge tools to inspect plotted records." aria-describedby="map-description"></canvas>
-          <section id="finding-readout" aria-label="Active review finding" hidden><strong></strong><span></span><button type="button" id="finding-evidence" class="text-button">Inspect evidence</button><button type="button" id="finding-dismiss" aria-label="Dismiss finding readout">×</button></section>
+          <button id="finding-anchor" type="button" hidden></button>
+          <section id="finding-readout" aria-label="Active review finding" hidden><strong></strong><span></span><small id="finding-band"></small><button type="button" id="finding-evidence" class="text-button">Inspect evidence</button> <button type="button" id="finding-image" class="text-button" data-action="preview" hidden>View exposure image</button><button type="button" id="finding-dismiss" aria-label="Dismiss finding readout">×</button></section>
           <div id="map-banner" class="map-banner" hidden></div>
           <div id="map-compass" class="compass" aria-hidden="true"><svg viewBox="-30 -30 60 60"><circle r="2.5" class="hub"/><line id="compass-n" x1="0" y1="0" x2="0" y2="-20"/><line id="compass-e" x1="0" y1="0" x2="-20" y2="0"/><text id="compass-nl" x="0" y="-23">N</text><text id="compass-el" x="-25" y="4">E</text></svg></div>
           <div id="scale-bar" class="scale-bar" aria-hidden="true"><i></i><span></span></div>

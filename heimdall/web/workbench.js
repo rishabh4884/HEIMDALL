@@ -7,10 +7,10 @@ import { measurementWindow } from "./measurement-window.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
 import { JobTracker } from "./jobs.js";
-import { allPlanes, fractionalChannel, measurementMarks, planeInfo, CHANNELS, DETECTOR_RANGE_UM } from "./bands.js";
+import { allPlanes, exposurePlane, fractionalChannel, measurementMarks, planeInfo, CHANNELS, DETECTOR_RANGE_UM } from "./bands.js";
 import { buildEpochs, dwell, findEpoch, formatEpoch, gaps, positions } from "./timeline.js";
 import { TwinView } from "./twin.js";
-import { action, badge, details, empty, facts, finite, h, json, label, list, number, para, stack, svg, table, traceView } from "./records.js";
+import { action, badge, details, empty, facts, finite, h, json, label, list, number, para, productFor, stack, svg, table, traceView } from "./records.js";
 import { answerPage, compareView, deeperPage, evidencePage, followupView, historyPage, jobView } from "./views.js";
 
 const $ = (id) => document.getElementById(id);
@@ -61,6 +61,7 @@ function onCamera(view) {
   $("all-sky").setAttribute("aria-pressed", view.span === 360);
   $("map-stage").dataset.fullSky = view.span === 360;
   requestAnimationFrame(updateCompass);
+  if (state.reviewFocus) requestAnimationFrame(positionFinding);
   clearTimeout(cameraTimer);
   cameraTimer = setTimeout(() => syncUrl(false), 400);
 }
@@ -102,7 +103,7 @@ async function applyUrl(parsed, { initial = false, fromHistory = false } = {}) {
   applyingView = request;
   clearTimeout(cameraTimer);
   stopPlayback();
-  $("finding-readout").hidden = true;
+  clearFinding();
   try {
     if (parsed.problems.length) notice(parsed.problems.join(" "), "error");
     state.layers = parsed.layers || Object.fromEntries(LAYERS.map(l => [l, DEFAULT_LAYERS.has(l)]));
@@ -141,7 +142,7 @@ const sameRecord = (a, b) => (a?.kind || null) === (b?.kind || null) && (a?.id |
 // ---------------------------------------------------------------- records
 async function loadRecord(record, { camera = null, fromHistory = false, push = false } = {}) {
   const gen = ++state.gen;
-  $("finding-readout").hidden = true;
+  clearFinding();
   openPanel(record && record.kind !== "constellation" ? "investigations" : "none");
   stopPlayback();
   Object.assign(state, { record, doc: null, claims: null, patterns: null, versions: null, attempt: null, map: null, coverage: null, panelErrors: {},
@@ -434,6 +435,7 @@ function canvasLayers() {
 }
 
 function drawMap() {
+  if (state.reviewFocus && (state.selection?.id !== state.reviewFocus.flag.id || state.reviewFocus.frame !== state.frame || !isVisible(state.selection))) clearFinding();
   $("constellation-credit").hidden = !(state.layers.constellations && state.constellations);
   const data = canvasLayers();
   sky.highlight = new Set([...frameIds(), ...list(state.region?.items).map((i) => i.id)]);
@@ -534,7 +536,7 @@ function selectVisible() {
 }
 
 function select(kind, id) {
-  $("finding-readout").hidden = true;
+  clearFinding();
   state.selection = { kind, id };
   if (kind === "source") state.chart = "spectrum";
   openTrace(kind, id, { push: true });
@@ -562,15 +564,16 @@ function renderStrip() {
   const planes = allPlanes(state.wavelengths);
   const f = state.filters;
   const inRange = (p) => p.wavelength == null || ((f.waveStart === undefined || p.wavelength >= f.waveStart) && (f.waveEnd === undefined || p.wavelength <= f.waveEnd));
-  const marks = measurementMarks(list(state.doc?.measurements).filter((m) => matches(m)));
+  const marks = measurementMarks(list(state.doc?.measurements).filter((m) => matches(m)), list(state.doc?.analyses?.variability?.light_curve));
   const lanes = [1, 2, 3, 4, 5, 6].map((det) => {
     const cells = planes.filter((p) => p.detector === det).map((p) => `<button type="button" role="option" id="plane-${p.plane}" class="plane" data-plane="${p.plane}"
       aria-selected="${p.plane === state.plane}" data-blank="${p.blank}" data-out="${!inRange(p)}" tabindex="-1"
       aria-label="Plane ${p.plane}, detector ${p.detector} channel ${p.channel}${p.wavelength ? `, ${p.wavelength.toFixed(3)} micrometres` : ""}${p.blank ? ", intentionally blank dichroic channel" : ""}"><span>${p.plane}</span></button>`).join("");
     const ticks = marks.filter((m) => m.detector === det).map((m) => {
       const k = fractionalChannel(m.wavelength, det, state.wavelengths);
-      return k == null ? "" : `<button type="button" class="mark ${m.usable ? "" : "excluded"}" data-mark="${h(m.obs_id)}" data-pos="${((k + .5) / CHANNELS).toFixed(4)}"
-        title="Measurement ${h(m.obs_id)} at ${m.wavelength.toFixed(4)} µm (${h(m.source)})" aria-label="Measurement ${h(m.obs_id)} at ${m.wavelength.toFixed(4)} micrometres"></button>`;
+      const eligibility = m.usable === true ? "Included in light curve" : m.usable === false ? "Excluded from light curve" : "Light-curve eligibility unrecorded";
+      return k == null ? "" : `<button type="button" class="mark ${m.usable === false ? "excluded" : ""}" data-mark="${h(m.obs_id)}" data-pos="${((k + .5) / CHANNELS).toFixed(4)}"
+        title="Measurement ${h(m.obs_id)} at ${m.wavelength.toFixed(4)} µm (${h(m.source)}) · ${eligibility}" aria-label="Measurement ${h(m.obs_id)} at ${m.wavelength.toFixed(4)} micrometres · ${eligibility}"></button>`;
     }).join("");
     const r = DETECTOR_RANGE_UM[det];
     // Field runs carry per-detector band metadata in their sky map (layers.bands): observation count and measured wavelength range.
@@ -613,6 +616,7 @@ function setPlane(value, { silent = false } = {}) {
   $("plane-next").disabled = state.plane === 102;
   $("plane-readout").textContent = p.wavelength ? `${p.wavelength.toFixed(3)} µm` : `Plane ${p.plane}`;
   $("wavelength-label").textContent = `Plane ${state.plane}/102 · D${p.detector} ch ${p.channel}${p.wavelength ? ` · ${p.wavelength.toFixed(3)} µm nominal` : ""}${p.blank ? " · blank (dichroic)" : ""}`;
+  updateFindingBand();
   sky.survey.settings(state.plane - 1, state.layers.survey, Number($("image-brightness").value));
   for (const el of $("band-strip").querySelectorAll(".plane")) el.setAttribute("aria-selected", Number(el.dataset.plane) === state.plane);
   $("band-strip").setAttribute("aria-activedescendant", `plane-${state.plane}`);
@@ -803,12 +807,43 @@ function renderDive() {
   } catch { $("saved-views").innerHTML = empty("Browser storage is unavailable. Use Copy link to keep this view.", true); }
 }
 
+function clearFinding() {
+  state.reviewFocus = null;
+  $("finding-readout").hidden = true;
+  $("finding-anchor").hidden = true;
+}
+
+function positionFinding() {
+  const el = $("finding-anchor");
+  const anchor = state.reviewFocus?.flag.anchor;
+  el.hidden = true;
+  if (!anchor) return;
+  const geometry = sky.geometry();
+  const [x, y] = sky.xy(anchor.ra, anchor.dec, geometry);
+  if (x < 8 || y < 26 || x > geometry.w - 8 || y > geometry.h - 26) return;
+  el.textContent = anchor.label;
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+  el.dataset.left = String(x > geometry.w / 2);
+  el.hidden = false;
+}
+
+function updateFindingBand() {
+  const flag = state.reviewFocus?.flag;
+  if (!flag) return;
+  const plane = planeInfo(state.plane, state.wavelengths);
+  const measured = finite(flag.wavelength) ? `Exposure ${number(flag.wavelength, 4)} µm · D${flag.detector}` : "";
+  const mosaic = state.layers.survey ? `Display mosaic · plane ${plane.plane}${finite(plane.wavelength) ? ` · ${number(plane.wavelength, 3)} µm nominal` : ""}` : "";
+  $("finding-band").textContent = [measured, mosaic].filter(Boolean).join(" / ");
+}
+
 function flagQuery(flag) {
   const view = viewState();
   const epoch = flag.kind === "observation" ? buildEpochs(epochRows()).find(e => e.observations.some(o => o.obs_id === flag.id)) : null;
   const centre = fieldCenter();
   const camera = flag.camera || (centre ? { ra: centre.ra, dec: centre.dec, span: Math.max(.12, 2.5 * centre.radius) } : null);
-  return pinnedQuery(state.doc, { ...view, camera, filters: {}, layers: { ...view.layers, reference: true, coverage: true, detections: true, candidates: true },
+  const plane = exposurePlane(flag.wavelength, flag.detector, state.wavelengths) ?? view.plane;
+  return pinnedQuery(state.doc, { ...view, plane, camera, filters: {}, layers: { ...view.layers, reference: true, coverage: true, detections: true, candidates: true },
     selection: { kind: flag.kind, id: flag.id }, frame: epoch?.id, tab: "evidence", separated: false, compare: null, twin: null });
 }
 
@@ -830,6 +865,13 @@ async function restoreDive(key) {
   $("sky").focus({ preventScroll: true });
   const flag = entry.flag || reviewFindings(state.doc).find(f => f.kind === parsed.selection?.kind && f.id === parsed.selection.id);
   if (flag) {
+    state.reviewFocus = { flag, frame: state.frame };
+    positionFinding();
+    updateFindingBand();
+    const image = $("finding-image");
+    const checksum = flag.kind === "observation" ? productFor(state, flag.id)?.sha256 : null;
+    image.hidden = !checksum;
+    image.dataset.id = checksum || "";
     const box = $("finding-readout");
     box.querySelector("strong").textContent = flag.title;
     box.querySelector("span").textContent = flag.detail;
@@ -868,9 +910,11 @@ function bindDive() {
     } catch (err) { $("dive-status").textContent = `View could not be saved. ${err.message}`; }
   };
   $("dive-analysis").onclick = () => { openPanel("investigations"); setTab("deeper"); };
-  $("finding-dismiss").onclick = () => { $("finding-readout").hidden = true; $("sky").focus(); };
+  new ResizeObserver(positionFinding).observe($("sky"));
+  $("finding-anchor").onclick = () => $("finding-evidence").click();
+  $("finding-dismiss").onclick = () => { clearFinding(); $("sky").focus(); };
   $("finding-evidence").onclick = () => {
-    $("finding-readout").hidden = true;
+    clearFinding();
     openPanel("investigations");
     if (state.selection) openTrace(state.selection.kind, state.selection.id);
     $("inspector").focus({ preventScroll: true });

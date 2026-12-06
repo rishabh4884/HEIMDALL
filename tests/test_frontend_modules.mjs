@@ -141,6 +141,8 @@ test("102 planes follow the published layout: band = detector, planes 51/52 blan
   assert.equal(fractionalChannel(w[20], 2, w), 3);
   assert.equal(fractionalChannel(9, 2, w), null, "outside the detector's planes is not guessed");
   const marks = measurementMarks([{ obs_id: "a", detector: 2, wavelength_um: 1.2, status: "MEASURED" }, { obs_id: "b", detector: 2, wavelength_um: null }]);
+  assert.equal(marks[0].usable, null);
+  assert.equal(measurementMarks([{ obs_id: "a", detector: 2, wavelength_um: 1.2, status: "MEASURED" }], [{ obs_id: "a", usable: false }])[0].usable, false);
   assert.equal(marks.length, 1);
 });
 
@@ -222,4 +224,14 @@ test("saved views pin the immutable run or version, ignore a corrupt entry and d
   assert.equal(parse(query).axis, 1);
   assert.equal(pinnedQuery({}, {}), null);
   assert.throws(() => savePin(storage, "Incomplete", "target=NASA-01"));
+});
+
+test("an exposure selects a nominal display plane only inside its detector and outside blank channels", async () => {
+  const { exposurePlane } = await import("../heimdall/web/bands.js");
+  const wavelengths = Array.from({ length: 102 }, (_, i) => 1 + i * .01);
+  assert.equal(exposurePlane(1.184, 2, wavelengths), 19);
+  assert.equal(exposurePlane(1.50, 3, wavelengths), null);
+  assert.equal(exposurePlane(1.51, 4, wavelengths), null);
+  assert.equal(exposurePlane(1.80, 2, wavelengths), null);
+  assert.equal(exposurePlane(1.18, 2, []), null);
 });

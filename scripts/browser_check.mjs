@@ -191,7 +191,20 @@ try {
     await mouse("mouseReleased", end, 0);
     await waitFor('!document.querySelector("#finding-readout").hidden && location.search.includes("frame=") && location.search.includes("version=")');
     assert((await text("#finding-readout")).includes("Motion fit"), "reason missing on the sky");
-    await click("#finding-evidence");
+    await waitFor('document.querySelector("#finding-anchor").checkVisibility()');
+    assert((await text("#finding-anchor")) === "Predicted target position", "catalogue prediction lacks attribution");
+    const band = await text("#finding-band");
+    assert(band.includes("1.469") && band.includes("D2") && band.includes("mosaic"), "missing distinction between the measurement and survey band");
+    const beforePan = await evaluate('return document.querySelector("#finding-anchor").style.left');
+    await evaluate('document.querySelector("#sky").focus()');
+    await press("ArrowRight");
+    await waitFor(`document.querySelector("#finding-anchor").style.left !== ${JSON.stringify(beforePan)}`);
+    await shot("deep-dive-sky-anchor");
+    assert(await evaluate(`return document.querySelector('[data-mark="2025W42_2A_0033_1D2"]').classList.contains("excluded")`), "wavelength strip disagrees with the light-curve exclusion");
+    await click("#finding-image");
+    await waitFor('document.querySelector("#dialog").open && document.querySelector("#fits-canvas")');
+    await click("#close-dialog");
+    await click("#finding-anchor");
     assert((await text("#record")).includes("Review flags"), "trace lost the recorded exclusion");
     assert(posts.length === 0, "opening a review flagged a write");
   });
@@ -200,13 +213,13 @@ try {
     await evaluate('document.querySelector("#view-name").value="Excluded exposure"; document.querySelector("#save-view").requestSubmit()');
     const pin = '#saved-views [data-dive-key]';
     await waitFor(`document.querySelector("${pin}")`);
-    const expected = await evaluate('return location.search');
+    const expected = await evaluate('return JSON.parse(localStorage.getItem(document.querySelector("#saved-views [data-dive-key]").dataset.diveKey)).query');
     await go("/?target=NASA-01");
     await click('button[data-panel="deep-dive"]');
     await evaluate(`document.querySelector("${pin}").focus()`);
     await press("Enter");
     await waitFor('!document.querySelector("#finding-readout").hidden && location.search.includes("NASA-02")');
-    assert((await evaluate('return location.search')) === expected, "saved view drifted from the pinned state");
+    assert((await evaluate('return location.search.slice(1)')) === expected, "saved view drifted from the pinned state");
     await evaluate("history.back()");
     await waitFor('document.querySelector("#title").textContent.includes("Barnard") && location.search.includes("target=NASA-01")');
     await click('button[data-panel="deep-dive"]');
@@ -701,6 +714,7 @@ try {
     return "ok";
   });
   await check("pan responsiveness (frame times while dragging)", async () => {
+    await send("Page.bringToFront");
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector(".status-grid")`);
     const stats = await evaluate(`const c = document.querySelector("#sky"), r = c.getBoundingClientRect(); const times = []; let last = performance.now();
@@ -710,6 +724,7 @@ try {
       for (let i = 0; i < 60; i++) { await new Promise(res => setTimeout(res, 16)); ev("pointermove", 300 + i * 4); }
       ev("pointerup", 540); raf = false; times.sort((a, b) => a - b);
       return { n: times.length, p50: times[Math.floor(times.length / 2)], p95: times[Math.floor(times.length * .95)], max: times[times.length - 1] };`);
+    assert(stats.n >= 2, "Chrome did not supply enough animation frames to measure panning");
     return `frames ${stats.n}, p50 ${stats.p50.toFixed(1)} ms, p95 ${stats.p95.toFixed(1)} ms, max ${stats.max.toFixed(1)} ms`;
   });
 } catch (e) {
