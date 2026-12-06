@@ -11,7 +11,7 @@ import { allPlanes, exposurePlane, fractionalChannel, measurementMarks, planeInf
 import { buildEpochs, dwell, findEpoch, formatEpoch, gaps, positions } from "./timeline.js";
 import { TwinView } from "./twin.js";
 import { action, badge, details, empty, facts, finite, h, json, label, list, number, para, productFor, stack, svg, table, traceView } from "./records.js";
-import { answerPage, compareView, deeperPage, evidencePage, followupView, historyPage, jobView } from "./views.js";
+import { answerPage, compareView, deeperPage, evidencePage, followupView, historyPage, jobView, sensitivityView } from "./views.js";
 
 const $ = (id) => document.getElementById(id);
 const client = new ApiClient();
@@ -767,6 +767,7 @@ function renderInspector() {
   }
   else if (active) {
     root.innerHTML = hidden + (active.kind === "compare" ? (active.data ? (active.data.error ? empty(active.data.error, true) : compareView(active.data)) : empty("Comparing…"))
+      : active.kind === "sensitivity" ? (active.data ? (active.data.error ? empty(active.data.error, true) : sensitivityView(active.data)) : empty("Calculating sensitivity…"))
       : active.kind === "followup" ? (active.data ? (active.data.error ? empty(active.data.error, true) : followupView(active.data)) : empty("Loading follow-up plan…"))
       : traceView(state, active));
   } else if (!state.record) root.innerHTML = `${empty("Choose a target or saved field in the library, search above, or select a region of the sky.")}${stack([action("Take the guided tour", "guide")])}`;
@@ -790,6 +791,7 @@ function renderDive() {
   const pinned = pinnedQuery(doc, viewState());
   $("save-view").querySelector("button").disabled = !pinned || state.loading;
   $("dive-analysis").hidden = !doc;
+  $("dive-sensitivity").hidden = !doc?.investigation_id;
   $("dive-subject").textContent = doc?.target?.name || doc?.run_id || "";
   const flags = reviewFindings(doc);
   $("dive-findings").innerHTML = flags.map(flag => {
@@ -880,6 +882,13 @@ async function restoreDive(key) {
   announce(flag ? `${flag.title}. ${flag.detail}` : `Restored ${entry.pin.title}.`);
 }
 
+function openSensitivity(period, amplitude) {
+  const id = state.doc?.investigation_id;
+  if (!id) return;
+  openPanel("investigations");
+  openTrace("sensitivity", id, { request: () => client.get(`/investigations/${id}/sensitivity`, { params: { period_days: period, amplitude_pct: amplitude } }) });
+}
+
 function bindDive() {
   const panel = $("deep-dive-panel"), stage = $("map-stage"), workspace = document.querySelector(".workspace");
   let gesture = null;
@@ -909,6 +918,7 @@ function bindDive() {
       $("dive-status").textContent = `Saved “${name}” in this browser.`;
     } catch (err) { $("dive-status").textContent = `View could not be saved. ${err.message}`; }
   };
+  $("dive-sensitivity").onclick = () => openSensitivity(30, 5);
   $("dive-analysis").onclick = () => { openPanel("investigations"); setTab("deeper"); };
   new ResizeObserver(positionFinding).observe($("sky"));
   $("finding-anchor").onclick = () => $("finding-evidence").click();
@@ -1540,6 +1550,11 @@ function bind() {
   });
   // Forms rendered inside the inspector (review notes) submit here; the dialog has its own handler.
   $("record").addEventListener("submit", (e) => {
+    if (e.target.id === "cadence-form") {
+      e.preventDefault();
+      const { period, amplitude } = e.target.elements;
+      return openSensitivity(period.valueAsNumber, amplitude.valueAsNumber);
+    }
     if (e.target.id !== "note-form") return;
     e.preventDefault();
     addNote(e.target);

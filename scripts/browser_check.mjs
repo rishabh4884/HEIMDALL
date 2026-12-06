@@ -234,6 +234,19 @@ try {
       assert((await text("#record")).includes(expected), "spatial detail lost its catalogue qualification");
     }
   });
+  await check("cadence sensitivity recalculates power for real observation times and links to exposures", async () => {
+    await go("/?target=NASA-02");
+    await click('button[data-panel="deep-dive"]');
+    await click("#dive-sensitivity");
+    await waitFor('document.querySelector("#cadence-form") && document.querySelector("#record meter")');
+    const power = await evaluate('return document.querySelector("#record meter").value');
+    assert(power > .01 && power < 1, "expected nontrivial power for this sampling");
+    await evaluate('const form=document.querySelector("#cadence-form"); form.elements.amplitude.value="0"; form.requestSubmit()');
+    await waitFor('Math.abs(document.querySelector("#record meter")?.value - .01) < 1e-8');
+    await click('#record [data-action="observation"]');
+    assert((await text("#record")).includes("Observation"), "missing source exposure");
+    assert(posts.length === 0, "sensitivity calculation wrote to the server");
+  });
   await check("saved target NASA-02: gated quick answer, headline claim, status separation", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector("#qa-title") && !document.querySelector("#record").textContent.includes("Loading the gated")`);

@@ -288,3 +288,25 @@ export function jobView(entry) {
 }
 
 export { obsAction };
+
+export function sensitivityView(data) {
+  const pct = value => `${(value * 100).toFixed(1)}%`;
+  const series = list(data.series);
+  const tested = series.filter(s => finite(s.phase_mean_power));
+  const results = tested.map(s => {
+    const name = `D${h(s.detector)} · ${number(s.wavelength_um, 3)} µm`;
+    return [name, String(s.n_points), `${number(s.baseline_days, 1)} d`,
+      `<meter min="0" max="1" value="${s.phase_mean_power}" aria-label="Mean power"></meter> ${pct(s.phase_mean_power)}`,
+      `${pct(s.phase_min_power)}–${pct(s.phase_max_power)}`];
+  });
+  return `<h3>Cadence sensitivity</h3><p>Estimate how often the recorded visits would distinguish a hypothetical sinusoidal brightness change from constant flux.</p>
+    <form id="cadence-form" class="field-grid"><label>Period (days)<input type="number" name="period" min="0.01" max="36525" step="any" required value="${h(data.period_days)}"></label>
+    <label>Semi-amplitude (% of mean flux)<input type="number" name="amplitude" min="0" max="100" step="any" required value="${h(data.semi_amplitude_pct)}"></label>
+    <button type="submit" class="quiet">Calculate</button></form>
+    ${results.length ? table(["Passband", "Exposures", "Baseline", "Mean power", "Range across phases"], results) : empty("No eligible passband series in this investigation.")}
+    <p class="compact">Each exposure contributes its recorded time and flux error. Mean power averages over ${h(data.n_sampled_phases)} starting phases at a ${pct(data.false_alarm_per_series)} false-alarm threshold for each series.</p>
+    ${para(data.assumptions)}
+    ${series.map(s => details(`${h(s.series_id)} · ${s.reason ? "Unavailable" : "Inputs"}`,
+      (s.reason ? para(s.reason) : facts([["Reference flux", `${number(s.reference_flux_ujy)} µJy`], ["Model semi-amplitude", `${number(s.semi_amplitude_ujy)} µJy`], ["Comparability", s.comparability]])) +
+      stack(list(s.obs_ids).filter(Boolean).map(id => obsAction(id))))).join("")}`;
+}

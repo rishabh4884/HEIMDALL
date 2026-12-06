@@ -294,6 +294,10 @@ class Api:
                 raise ApiError(404, "NOT_FOUND", f"no saved investigation {p[1]}")
             if len(p) == 2:
                 return 200, doc
+            if p[2] == "sensitivity":
+                from .targets.sensitivity import sensitivity
+                return 200, sensitivity(doc, _num(query, "period_days", 0.01, 36525, 30),
+                                        _num(query, "amplitude_pct", 0, 100, 5))
             if p[2] == "claims":
                 from .targets.claims import build_claims
                 return 200, build_claims(doc)
