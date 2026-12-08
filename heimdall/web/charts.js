@@ -12,18 +12,19 @@ export function chartModel(state, matches, kind = state.chart, axis = state.axis
     return true;
   };
   if (kind === "motion") {
+    const predicted = doc.reference?.status !== "COORDINATE_ONLY" && an.motion?.catalogue_comparison_available !== false;
     const track = list(an.motion?.track).filter(keep);
     const points = [];
     for (const m of track) {
       const y = m.measured_offset_arcsec?.[axis], e = m.expected_offset_arcsec?.[axis];
       if (finite(m.mjd) && finite(y)) points.push({ x: m.mjd, y, sigma: m.sigma_arcsec?.[axis], id: m.obs_id, cls: "observed", group: `Measured · D${m.detector ?? "?"}` });
       else omitted.nonfinite++;
-      if (finite(m.mjd) && finite(e)) points.push({ x: m.mjd, y: e, id: m.obs_id, cls: "reference", group: "Catalogue expectation" });
+      if (predicted && finite(m.mjd) && finite(e)) points.push({ x: m.mjd, y: e, id: m.obs_id, cls: "reference", group: "Catalogue expectation" });
     }
     // Excluded epochs have no admissible offset to plot; they are listed with their reasons instead of being drawn.
     const excludedNotes = list(an.motion?.excluded).filter(keep).map((x) => `${x.obs_id}: ${list(x.reasons).join(", ") || "excluded"}`);
     return { kind, points, excluded: [], excludedNotes, omitted, x: "Modified Julian Date", y: `${axis ? "North" : "East"} offset (arcsec)`, line: "reference",
-      note: "Measured centroid offsets vs the catalogue expectation at each real epoch. Bars: recorded 1σ. Registration is translation-only; offsets are angular, not physical." };
+      note: !predicted ? "Measured positions relative to the reference point. Bars show recorded 1σ uncertainties. Catalogue proper motion is unavailable." : "Measured centroid offsets vs the catalogue expectation at each real epoch. Bars: recorded 1σ. Registration is translation-only; offsets are angular, not physical." };
   }
   if (kind === "spectrum") {
     const source = list(doc.sources).find((s) => s.source_id === state.selection?.id);

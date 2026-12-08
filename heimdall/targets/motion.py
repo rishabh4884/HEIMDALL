@@ -31,6 +31,7 @@ from ..engine.temporal import build_epochs
 from .astrometry import ReferenceAstrometry
 from .measure import ControlOffset, registration_shift
 
+METHOD_VERSION = "1.0.2-provisional"
 MIN_POINTS = 3
 MIN_EPOCHS = 2
 MIN_BASELINE_DAYS = 20.0
@@ -137,9 +138,15 @@ def control_null_test(measurements: list[dict], floor_arcsec: float) -> dict:
             "meaning": "stationary stars should give pulls with unit scatter; a larger scatter is registration or centroid error not in the formal covariance"}
 
 
+def legacy_coordinate_fit(reference: dict, motion: dict) -> bool:
+    """Older coordinate-only results included the fixed input position as a catalogue prediction."""
+    return (reference.get("status") == "COORDINATE_ONLY" and motion.get("status") == "COMPLETED"
+            and "catalogue_comparison_available" not in motion)
+
+
 def analyse_motion(measurements: list[dict], ref: ReferenceAstrometry, floor_arcsec: float, *, mjd_ref: float | None = None) -> dict:
     keep, dropped = usable_points(measurements)
-    out: dict = {"method_id": "target_motion", "method_version": "1.0.1-provisional", "n_images": len(measurements), "n_usable": len(keep),
+    out: dict = {"method_id": "target_motion", "method_version": METHOD_VERSION, "n_images": len(measurements), "n_usable": len(keep),
                  "excluded": dropped, "units": {"position": "arcsec (tangent plane, east/north)", "velocity": "arcsec/yr (angular, not physical)"}}
     mjds = np.array([m["mjd"] for m in keep], dtype=float)
     epochs, _ = build_epochs([(m["obs_id"], m["mjd"]) for m in keep], 5.0)
@@ -170,28 +177,45 @@ def analyse_motion(measurements: list[dict], ref: ReferenceAstrometry, floor_arc
         covs.append(np.asarray(m["corrected_offset_cov_arcsec2"]) * scale ** 2)
         t_yr.append((m["mjd"] - t0) / YEAR)
     pos, exp_off, t_yr = np.array(pos), np.array(exp_off), np.array(t_yr)
+    _, _, chi2_stat = _linear_fit(t_yr, pos, covs, False)
+    beta_l, cov_l, chi2_lin = _linear_fit(t_yr, pos, covs, True)
+    v_fit, sig_v = beta_l[2:], np.sqrt(np.diag(cov_l)[2:])
+    s_stat_vs_lin = _sig(chi2_stat - chi2_lin, 2)
+    motion_sigma = (s_stat_vs_lin or {}).get("sigma_equivalent") or 0.0
+    detected = motion_sigma >= DETECT_SIGMA
+    has_prediction = ref.has_proper_motion and ref.status != "COORDINATE_ONLY"
+    sig_disp = float(np.linalg.norm(sig_v) * baseline / YEAR)
+    out.update(
+        status="COMPLETED", reasons=[], reference_mjd=t0, error_scale_applied=scale,
+        fitted_velocity_arcsec_yr={"east": float(v_fit[0]), "north": float(v_fit[1]), "sigma_east": float(sig_v[0]), "sigma_north": float(sig_v[1]),
+                                   "total": float(np.hypot(*v_fit))},
+        displacement_uncertainty_arcsec=sig_disp, catalogue_comparison_available=has_prediction,
+        chi2={"stationary": _sig(chi2_stat, 2 * len(keep) - 2), "linear": _sig(chi2_lin, 2 * len(keep) - 4), "stationary_vs_linear": s_stat_vs_lin},
+        motion_detection_sigma=motion_sigma, thresholds={"detect_sigma": DETECT_SIGMA, "catalogue_rejected_sigma": CONSISTENT_SIGMA},
+        track=[{"obs_id": m["obs_id"], "mjd": m["mjd"], "measured_offset_arcsec": pos[i].tolist(),
+                "sigma_arcsec": [math.sqrt(covs[i][0, 0]), math.sqrt(covs[i][1, 1])],
+                "wavelength_um": m.get("wavelength_um"), "detector": m.get("detector")} for i, m in enumerate(keep)],
+        limitations=["translation-only registration", "controls assumed stationary after Gaia propagation",
+                     "angular motion only; no distance, orbit or physical velocity is derived",
+                     "centroids are not deblended from neighbours; see per-image contamination"])
+    if not has_prediction:
+        out["verdict"] = "APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION" if detected else "NO_SIGNIFICANT_MOTION"
+        out["limitations"].append("No catalogue proper-motion prediction is available. The fit compares measured positions with a stationary model.")
+        return out
+
     resid = pos - exp_off
     chi2_cat = float(sum(resid[i] @ np.linalg.inv(covs[i]) @ resid[i] for i in range(len(keep))))
-    _, cov_s, chi2_stat = _linear_fit(t_yr, pos, covs, False)
-    beta_l, cov_l, chi2_lin = _linear_fit(t_yr, pos, covs, True)
     # Expected (catalogue) velocity from the propagated track itself.
     A = np.vstack([np.array([[1, 0, ti, 0], [0, 1, 0, ti]]) for ti in t_yr])
     cat_beta, _, _ = _gls(A, exp_off.reshape(-1), [np.eye(2)] * len(keep))
     v_cat = cat_beta[2:]
-    v_fit, sig_v = beta_l[2:], np.sqrt(np.diag(cov_l)[2:])
     dv = v_fit - v_cat
     pull_cat = float(math.sqrt(dv @ np.linalg.inv(cov_l[2:, 2:]) @ dv))
     span_yr = baseline / YEAR
     disp_expected = float(np.hypot(*v_cat) * span_yr)
-    sig_disp = float(np.sqrt(max(sig_v @ sig_v, 0.0)) * span_yr)
-    s_stat_vs_lin = _sig(chi2_stat - chi2_lin, 2)
     s_cat = _sig(chi2_cat, 2 * len(keep))
-    s_lin = _sig(chi2_lin, 2 * len(keep) - 4)
-    s_stat = _sig(chi2_stat, 2 * len(keep) - 2)
+    cat_sigma = (s_cat or {}).get("sigma_equivalent") or 0.0
     measurable = bool(sig_disp > 0 and disp_expected / sig_disp >= MEASURABLE_SIGMA)
-    motion_sigma = (s_stat_vs_lin or {}).get("sigma_equivalent", 0.0) or 0.0
-    cat_sigma = (s_cat or {}).get("sigma_equivalent", 0.0) or 0.0
-    detected = motion_sigma >= DETECT_SIGMA
     if detected and cat_sigma < CONSISTENT_SIGMA:
         verdict = "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE"
     elif detected:
@@ -202,20 +226,11 @@ def analyse_motion(measurements: list[dict], ref: ReferenceAstrometry, floor_arc
         verdict = "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS"
     else:
         verdict = "NO_SIGNIFICANT_MOTION"
-    out.update(
-        status="COMPLETED", reasons=[], verdict=verdict, reference_mjd=t0, error_scale_applied=scale,
-        catalogue_velocity_arcsec_yr={"east": float(v_cat[0]), "north": float(v_cat[1]), "total": float(np.hypot(*v_cat))},
-        fitted_velocity_arcsec_yr={"east": float(v_fit[0]), "north": float(v_fit[1]), "sigma_east": float(sig_v[0]), "sigma_north": float(sig_v[1]),
-                                   "total": float(np.hypot(*v_fit))},
-        velocity_difference_pull_sigma=pull_cat, expected_displacement_arcsec=disp_expected, displacement_uncertainty_arcsec=sig_disp,
-        measurable=measurable, measurable_criterion=f"expected displacement over the baseline / its uncertainty >= {MEASURABLE_SIGMA:g}",
-        chi2={"catalogue": s_cat, "stationary": s_stat, "linear": s_lin, "stationary_vs_linear": s_stat_vs_lin},
-        motion_detection_sigma=motion_sigma, thresholds={"detect_sigma": DETECT_SIGMA, "catalogue_rejected_sigma": CONSISTENT_SIGMA},
-        track=[{"obs_id": m["obs_id"], "mjd": m["mjd"], "measured_offset_arcsec": pos[i].tolist(), "expected_offset_arcsec": exp_off[i].tolist(),
-                "residual_arcsec": resid[i].tolist(), "sigma_arcsec": [math.sqrt(covs[i][0, 0]), math.sqrt(covs[i][1, 1])],
-                "wavelength_um": m.get("wavelength_um"), "detector": m.get("detector")} for i, m in enumerate(keep)],
-        residual_rms_arcsec=float(np.sqrt(np.mean(resid ** 2))),
-        limitations=["translation-only registration", "controls assumed stationary after Gaia propagation",
-                     "angular motion only; no distance, orbit or physical velocity is derived",
-                     "centroids are not deblended from neighbours; see per-image contamination"])
+    out.update(verdict=verdict, catalogue_velocity_arcsec_yr={"east": float(v_cat[0]), "north": float(v_cat[1]), "total": float(np.hypot(*v_cat))},
+               velocity_difference_pull_sigma=pull_cat, expected_displacement_arcsec=disp_expected, measurable=measurable,
+               measurable_criterion=f"expected displacement over the baseline / its uncertainty >= {MEASURABLE_SIGMA:g}",
+               residual_rms_arcsec=float(np.sqrt(np.mean(resid ** 2))))
+    out["chi2"]["catalogue"] = s_cat
+    for i, point in enumerate(out["track"]):
+        point.update(expected_offset_arcsec=exp_off[i].tolist(), residual_arcsec=resid[i].tolist())
     return out

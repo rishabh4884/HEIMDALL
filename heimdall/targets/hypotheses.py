@@ -54,7 +54,7 @@ def _blend_tests(ctx: dict) -> dict:
     return {"tests_run": tests, "tests_unavailable": missing}
 
 
-def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict) -> tuple[list[dict], list[dict], dict]:
+def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict, *, insufficient_slug="insufficient_evidence") -> tuple[list[dict], list[dict], dict]:
     ev = Evidence(target)
     v = motion.get("verdict")
     ids: dict[str, str] = {}
@@ -62,6 +62,8 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict)
         s = (motion["chi2"].get("stationary_vs_linear") or {}).get("sigma_equivalent")
         ids["motion"] = ev.add("stationary_vs_linear", f"A constant-velocity model improves on a fixed position by {s:.1f} sigma-equivalent (2 extra parameters).",
                                value=s, unit="sigma", group="centroids", direction="motion", source="targets.motion")
+    has_prediction = ref.has_proper_motion and ref.status != "COORDINATE_ONLY"
+    if motion.get("status") == "COMPLETED" and has_prediction:
         c = (motion["chi2"].get("catalogue") or {}).get("sigma_equivalent")
         ids["cat"] = ev.add("catalogue_chi2", f"The catalogue-propagated track leaves residuals of {c:.1f} sigma-equivalent.", value=c, unit="sigma",
                             group="centroids", direction="catalogue" if (c or 0) < 3 else "against_catalogue", source="targets.motion")
@@ -84,7 +86,7 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict)
     not_assessable = motion.get("status") != "COMPLETED"
     hyps = []
     if not_assessable:
-        hyps.append(_hyp(target, "insufficient_evidence", "Insufficient evidence", "SUPPORTED",
+        hyps.append(_hyp(target, insufficient_slug, "Motion measurement limits", "SUPPORTED",
                          "The observations do not support a motion measurement: " + ", ".join(motion.get("reasons", [])),
                          tests_unavailable=[("linear motion fit", ", ".join(motion.get("reasons", [])))],
                          next_step="Retrieve more epochs with a longer baseline or exposures with unsaturated, converged centroids."))
@@ -94,17 +96,22 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict)
                              tests_unavailable=[("motion model comparison", "insufficient usable centroids/epochs/baseline")]))
         return hyps, ev.items, ids
     cat_ok = v == "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE"
-    hyps.append(_hyp(target, "catalogue_motion", "Known source moving as its catalogue astrometry predicts",
-                     "SUPPORTED" if cat_ok else ("DISFAVOURED" if v in ("MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE", "NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED") else "CANNOT_EXCLUDE"),
-                     {"MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE": "Motion is detected and the catalogue track reproduces the positions within tolerance.",
-                      "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS": "The expected displacement is not larger than the measurement uncertainty, so the observations cannot test the catalogue motion."
-                      }.get(v, f"Verdict: {v}."),
-                     support=[ids[k] for k in ("motion", "cat", "vel") if k in ids] if cat_ok else [],
-                     contra=[ids[k] for k in ("cat", "vel") if k in ids] if not cat_ok and v != "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS" else [],
-                     tests_run=["catalogue chi2", "stationary vs linear motion", "fitted vs catalogue velocity"],
-                     assumptions=["Gaia/CatWISE proper motion and parallax are correct", "linear motion over the baseline"],
-                     limitations=["translation-only registration"], next_step="Repeat with additional epochs and unsaturated bands to tighten the velocity."))
-    stationary_rejected = v in ("MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE", "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE")
+    if not has_prediction:
+        hyps.append(_hyp(target, "catalogue_motion", "Motion predicted by catalogue astrometry", "NOT_ASSESSABLE",
+                         "There is no independent proper-motion prediction for this position.",
+                         tests_unavailable=[("catalogue track comparison", "reference proper motion unavailable")]))
+    else:
+        hyps.append(_hyp(target, "catalogue_motion", "Known source moving as its catalogue astrometry predicts",
+                         "SUPPORTED" if cat_ok else ("DISFAVOURED" if v in ("MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE", "NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED") else "CANNOT_EXCLUDE"),
+                         {"MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE": "Motion is detected and the catalogue track reproduces the positions within tolerance.",
+                          "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS": "The expected displacement is not larger than the measurement uncertainty, so the observations cannot test the catalogue motion."
+                          }.get(v, f"Verdict: {v}."),
+                         support=[ids[k] for k in ("motion", "cat", "vel") if k in ids] if cat_ok else [],
+                         contra=[ids[k] for k in ("cat", "vel") if k in ids] if not cat_ok and v != "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS" else [],
+                         tests_run=["catalogue chi2", "stationary vs linear motion", "fitted vs catalogue velocity"],
+                         assumptions=["Gaia/CatWISE proper motion and parallax are correct", "linear motion over the baseline"],
+                         limitations=["translation-only registration"], next_step="Repeat with additional epochs and unsaturated bands to tighten the velocity."))
+    stationary_rejected = v in ("APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION", "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE", "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE")
     hyps.append(_hyp(target, "stationary", "Stationary source (no genuine motion)",
                      "DISFAVOURED" if stationary_rejected else ("CANNOT_EXCLUDE" if not measurable else "CONSISTENT"),
                      "A fixed position is rejected by the linear-motion comparison." if stationary_rejected
@@ -114,12 +121,17 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict)
                      next_step="A longer baseline increases the lever arm for motion."))
     scale = motion.get("error_scale_applied", 1.0)
     sysm = null.get("velocity_systematic_mas_yr")
-    big = sysm is not None and measurable and (sysm / 1e3) > 0.3 * motion["catalogue_velocity_arcsec_yr"]["total"]
+    speed = motion["fitted_velocity_arcsec_yr"]["total"] if stationary_rejected else None
+    if has_prediction and measurable:
+        speed = motion["catalogue_velocity_arcsec_yr"]["total"]
+    big = speed is not None and sysm is not None and sysm / 1e3 > 0.3 * speed
+    control_summary = "Too few control stars to calibrate registration systematics."
+    if null.get("status") == "COMPLETED":
+        control_summary = (f"Control-star pull scatter is {null['pull_robust_std']:.2f}. The measured systematic floor is {sysm:.0f} mas/yr."
+                           + (" Registration error remains a plausible contributor." if big or scale > 1.5 else ""))
     hyps.append(_hyp(target, "registration_artifact", "Apparent motion produced by registration/astrometric error",
                      "NOT_ASSESSABLE" if null.get("status") != "COMPLETED" else ("CANNOT_EXCLUDE" if big or scale > 1.5 else "DISFAVOURED"),
-                     ("Stationary control stars measured in the same images show no comparable drift (pull scatter %.2f, systematic floor %.0f mas/yr)." % (
-                         null.get("pull_robust_std", float("nan")), null.get("velocity_systematic_mas_yr", float("nan"))))
-                     if null.get("status") == "COMPLETED" else "Too few control stars to calibrate registration systematics.",
+                     control_summary,
                      contra=[ids["null"]] if "null" in ids and not big and scale <= 1.5 else [], tests_run=["leave-one-out control-star velocity null test"],
                      tests_unavailable=[] if null.get("status") == "COMPLETED" else [("control-star null test", null.get("reason", "unavailable"))],
                      assumptions=["controls are stationary after Gaia propagation"], limitations=["translation-only model"],
@@ -129,16 +141,19 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict)
                      "CANNOT_EXCLUDE", ctx.get("blend_statement") or "The available measurements leave blending unresolved.",
                      support=[blend] if blend else [], **_blend_tests(ctx),
                      next_step="Compare with higher-resolution astrometry of the components."))
-    hyps.append(_hyp(target, "uncatalogued_mover", "Possibly moving uncatalogued source", "DISFAVOURED" if ref.resolved else "NOT_ASSESSABLE",
-                     "The target is a catalogued source; a catalogue identification exists, so no unexplained-source hypothesis is needed. (A missing match would not itself be evidence of a new object.)",
-                     tests_run=["catalogue identification"], limitations=["applies to this target only; the blind pipeline run is reported separately"]))
+    identified = bool(ref.source_id and ref.status == "RESOLVED")
+    hyps.append(_hyp(target, "uncatalogued_mover", "Possibly moving uncatalogued source", "DISFAVOURED" if identified else "NOT_ASSESSABLE",
+                     "An identified catalogue source accounts for the target position." if identified else
+                     "The source identity remains open. The position measurements alone cannot establish a new object.",
+                     tests_run=["catalogue identification"] if identified else [],
+                     limitations=["applies to this target only; the blind pipeline run is reported separately"]))
     if v in ("MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS", "NO_SIGNIFICANT_MOTION"):
-        hyps.append(_hyp(target, "insufficient_evidence", "Insufficient evidence", "SUPPORTED", "Motion is not measurable with the selected observations.",
+        hyps.append(_hyp(target, insufficient_slug, "Motion measurement limits", "SUPPORTED", "The measured positions do not distinguish motion from a fixed position at the required significance.",
                          next_step="Use a longer baseline or more precise (brighter, unsaturated) epochs."))
     return hyps, ev.items, ids
 
 
-def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict) -> tuple[list[dict], list[dict], dict]:
+def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict, *, insufficient_slug="insufficient_evidence") -> tuple[list[dict], list[dict], dict]:
     ev = Evidence(target)
     ids: dict[str, str] = {}
     v = var.get("verdict")
@@ -163,7 +178,7 @@ def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict) 
     detected = v in ("VARIABILITY_DETECTED", "VARIABILITY_DETECTED_WITH_CAVEATS")
     hyps = []
     if v == "NOT_ASSESSABLE":
-        hyps.append(_hyp(target, "insufficient_evidence", "Insufficient evidence", "SUPPORTED", var.get("verdict_reason", ""),
+        hyps.append(_hyp(target, insufficient_slug, "Flux measurement limits", "SUPPORTED", var.get("verdict_reason", ""),
                          tests_unavailable=[("constant-flux chi2 per comparable series", var.get("verdict_reason", ""))],
                          next_step="Obtain more epochs in the same detector/wavelength band, or unsaturated measurements."))
         for slug, title in (("intrinsic_variability", "Intrinsic variability"), ("constant_source", "Constant source"),
@@ -175,7 +190,7 @@ def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict) 
                      var.get("verdict_reason", ""), support=[ids[k] for k in ("var", "fa") if k in ids] if detected else [],
                      contra=[ids[k] for k in ("var", "fa") if k in ids] if v == "NO_SIGNIFICANT_VARIABILITY" else [],
                      tests_run=["constant-flux chi2 per comparable series", "control-star false-alarm comparison", "straight-line trend", "cross-epoch spectral comparison"],
-                     tests_unavailable=[("period search", var["period_assessment"]["reason"])], assumptions=["forced PSF photometry at the catalogue position is unbiased"],
+                     tests_unavailable=[("period search", var["period_assessment"]["reason"])], assumptions=["forced PSF photometry at the reference position is unbiased"],
                      limitations=["few epochs; wavelength sampling varies by exposure"], next_step="Add epochs at matched wavelengths; compare with an independent photometric monitor."))
     art_status = "CANNOT_EXCLUDE" if (var.get("caveats") or v.startswith("SIGNIFICANT")) else "DISFAVOURED"
     hyps.append(_hyp(target, "calibration_artifact", "Calibration, pipeline-version or bandpass differences mimic variability", art_status,
@@ -188,7 +203,7 @@ def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict) 
                      "No series departs from a constant flux at the threshold." if v == "NO_SIGNIFICANT_VARIABILITY" else "See the variability tests.",
                      limitations=["sensitivity is limited by the flux errors; see per-series sigma"]))
     if v == "NO_SIGNIFICANT_VARIABILITY" or not detected:
-        hyps.append(_hyp(target, "insufficient_evidence", "Insufficient evidence", "CONSISTENT", "Sampling is sparse; absence of detected variability is not a measurement of constancy."))
+        hyps.append(_hyp(target, insufficient_slug, "Flux measurement limits", "CONSISTENT", "Sampling is sparse; absence of detected variability is not a measurement of constancy."))
     return hyps, ev.items, ids
 
 
@@ -201,6 +216,7 @@ def plain_language(spec_name: str, category: str, ref: ReferenceAstrometry, anal
     else:
         v = analysis.get("verdict")
         q.append({
+            "APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION": f"The measured positions of {spec_name} favour a moving source. Catalogue proper motion is unavailable for comparison.",
             "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE": f"{spec_name} moved across the SPHEREx images by about the amount its catalogue motion predicts.",
             "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE": f"{spec_name} moved, but not as the catalogue predicts; instrumental and blending explanations are not yet excluded.",
             "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS": f"These SPHEREx images are not precise enough, over this time span, to measure the motion of {spec_name}.",
@@ -208,7 +224,7 @@ def plain_language(spec_name: str, category: str, ref: ReferenceAstrometry, anal
             "NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED": f"No motion was measured for {spec_name} although the catalogue says it should have moved; this needs checking.",
             "VARIABILITY_DETECTED": f"The brightness of {spec_name} changed between SPHEREx observations beyond what the measurement noise and comparison stars explain.",
             "VARIABILITY_DETECTED_WITH_CAVEATS": f"The brightness of {spec_name} appears to change, but caveats (see evidence) mean artefacts are not excluded.",
-            "SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS": f"{spec_name} shows formal variation, but comparison stars show similar scatter, so it is not distinguished from instrument effects.",
+            "SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS": f"The brightness measurements of {spec_name} vary beyond their formal errors. " + (analysis.get("verdict_reason") or "The available controls cannot separate intrinsic variation from field systematics."),
             "NO_SIGNIFICANT_VARIABILITY": f"No significant brightness change of {spec_name} was found in the selected observations.",
             "NOT_ASSESSABLE": f"The selected observations do not allow a valid test for {spec_name}."}.get(v, f"Result: {v}."))
     q.append("This is a measurement within stated limits, not a new finding.")

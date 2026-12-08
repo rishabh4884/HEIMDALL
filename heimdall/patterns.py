@@ -9,12 +9,13 @@ temporal variability. A pure function of the saved investigation: nothing is mea
 from __future__ import annotations
 
 from .targets.neighbours import assess_neighbours, gaia_only_blend_exclusion
+from .targets.motion import legacy_coordinate_fit
 
 PATTERNS_SCHEMA = "heimdall.patterns/1.0"
 
 
-def _ev(result: dict, source: str) -> tuple[list[str], list[str]]:
-    ev = [e for e in result.get("evidence") or [] if e.get("source") == source]
+def _ev(result: dict, source: str, *, names: set[str] | None = None) -> tuple[list[str], list[str]]:
+    ev = [e for e in result.get("evidence") or [] if e.get("source") == source and (names is None or e.get("name") in names)]
     return [e["evidence_id"] for e in ev if e.get("evidence_id")], sorted({e.get("dependency_group") for e in ev if e.get("dependency_group")})
 
 
@@ -23,12 +24,14 @@ def build_patterns(result: dict) -> dict:
     m, v = an.get("motion"), an.get("variability")
     dims: list[dict] = []
     if m:
-        ids, groups = _ev(result, "targets.motion")
-        dims.append({"dimension": "motion", "status": m.get("status"), "finding": m.get("verdict"),
-                     "quantities": {"fitted_velocity_arcsec_yr": m.get("fitted_velocity_arcsec_yr"), "catalogue_velocity_arcsec_yr": m.get("catalogue_velocity_arcsec_yr"),
+        legacy = legacy_coordinate_fit(result.get("reference") or {}, m)
+        ids, groups = _ev(result, "targets.motion", names={"stationary_vs_linear"} if legacy else None)
+        dims.append({"dimension": "motion", "status": m.get("status"), "finding": "MEASURED_TRACK" if legacy else m.get("verdict"),
+                     "quantities": {"fitted_velocity_arcsec_yr": m.get("fitted_velocity_arcsec_yr"), "catalogue_velocity_arcsec_yr": None if legacy else m.get("catalogue_velocity_arcsec_yr"),
                                     "baseline_days": m.get("baseline_days"), "n_usable": m.get("n_usable")},
                      "units": m.get("units"), "links": {"analysis": "analyses.motion", "track": "analyses.motion.track", "evidence": ids},
-                     "dependency_groups": groups, "assumptions": m.get("limitations") or [], "reasons": m.get("reasons") or [],
+                     "dependency_groups": groups, "assumptions": m.get("limitations") or [],
+                     "reasons": ["Rerun this coordinate to assess motion without the archived fit's assumed catalogue track."] if legacy else m.get("reasons") or [],
                      "physical_interpretation": "angular only: distance, physical speed and orbit require independent constraints"})
     else:
         dims.append({"dimension": "motion", "status": "NOT_RUN", "reason": "not requested for this target category"})

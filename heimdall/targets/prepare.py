@@ -22,7 +22,7 @@ from ..dataservice.jobs import parse_ts
 from ..dataservice.schemas import JOB_TO_READINESS, TERMINAL, JobState, PlanItem, ProductPlan, Readiness, RegionSpec, canonical, digest
 from ..dataservice.service import DataService
 from . import astrometry
-from .investigate import (DEFAULT_DETECTORS, MID_SURVEY_MJD, TargetOptions, coordinate_only_reference, cutout_geometry, investigate_target,
+from .investigate import (TARGET_METHODS_VERSION, DEFAULT_DETECTORS, MID_SURVEY_MJD, TargetOptions, coordinate_only_reference, cutout_geometry, investigate_target,
                           select_observations)
 from .registry import TargetSpec
 
@@ -44,7 +44,7 @@ def _single_attempt(settings):
 
 
 def request_key(spec: TargetSpec, opts: TargetOptions, config_hash: str, manifest_id: str | None) -> str:
-    return "tres:" + digest([spec.to_dict(), opts.to_dict(), config_hash, manifest_id], 20)
+    return "tres:" + digest([TARGET_METHODS_VERSION, spec.to_dict(), opts.to_dict(), config_hash, manifest_id], 20)
 
 
 def saved_version(service: DataService, investigation_id: str | None, saved_to: str | None = None) -> dict | None:

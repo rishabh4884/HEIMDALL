@@ -219,16 +219,29 @@ def _gaia_resolve(spec: TargetSpec, service: CachedService) -> ReferenceAstromet
         if spec.min_g_mag is not None and not (s.g_mag is not None and s.g_mag >= spec.min_g_mag):
             continue
         keep.append(s)
-    if not keep:
-        base.status, base.reason = "UNRESOLVED", "no Gaia DR3 source satisfies the selection rule"
-        return base
-
     def seed_distance(s) -> float:
         # Propagate the Gaia position back to the seed epoch before comparing with the seed.
         dt = spec.seed_epoch_jyear - s.ref_epoch
         dec = s.dec + (s.pmdec or 0.0) * dt / 3.6e6
         ra = s.ra + (s.pmra or 0.0) * dt / 3.6e6 / max(math.cos(math.radians(s.dec)), 1e-6)
         return float(angular_separation_deg(ra, dec, spec.seed_ra_deg, spec.seed_dec_deg))
+
+    if spec.target_id.startswith("COORD-"):
+        # The query cone gathers context. A positional identification requires a unique close source at the seed epoch.
+        radius_arcsec = min(1.0, spec.search_radius_deg * 3600)
+        ranked = sorted(((seed_distance(s) * 3600, s) for s in keep), key=lambda item: (item[0], item[1].source_id))
+        matches = [s for distance, s in ranked if distance <= radius_arcsec]
+        base.selection_rule.update(match_radius_arcsec=radius_arcsec, epoch_jyear=spec.seed_epoch_jyear,
+                                   prefer="unique_positional_match", n_within_match_radius=len(matches))
+        if len(matches) != 1:
+            base.status = "UNRESOLVED"
+            base.reason = f"{len(matches)} Gaia sources within {radius_arcsec:g} arcsec of the requested position at epoch {spec.seed_epoch_jyear:g}; a unique match is required"
+            base.alternatives = [{"source_id": s.source_id, "g_mag": s.g_mag, "seed_separation_arcsec": d} for d, s in ranked[:5]]
+            return base
+        keep = matches
+    elif not keep:
+        base.status, base.reason = "UNRESOLVED", "no Gaia DR3 source satisfies the selection rule"
+        return base
 
     if spec.prefer == "nearest_seed":
         keep.sort(key=seed_distance)
@@ -329,11 +342,7 @@ def _catwise_resolve(spec: TargetSpec, service: CachedService) -> ReferenceAstro
 def resolve(spec: TargetSpec, service: CachedService, *, gaia_service: CachedService | None = None) -> ReferenceAstrometry:
     """Resolve a target with its catalogue rule. Never falls back silently to the seed position."""
     if spec.target_id.startswith("COORD-"):
-        out = _gaia_resolve(spec, gaia_service or service)
-        if out.status == "UNRESOLVED":  # a bare coordinate need not be a catalogued star
-            out.status = "UNRESOLVED"
-            out.reason = "no Gaia DR3 source within the search radius; the investigation proceeds from the coordinate alone"
-        return out
+        return _gaia_resolve(spec, gaia_service or service)
     ref = _catwise_resolve(spec, service) if spec.catalogue == "catwise2020" else _gaia_resolve(spec, gaia_service or service)
     if ref.resolved and not ref.has_proper_motion and spec.fallback_pm_mas_yr is not None:
         ref.pmra_mas_yr, ref.pmdec_mas_yr = spec.fallback_pm_mas_yr

@@ -47,7 +47,7 @@ from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.0.2-provisional"
+TARGET_METHODS_VERSION = "targets-1.0.3-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 
@@ -117,8 +117,9 @@ def select_observations(observations: list, n_max: int, gap_days: float) -> tupl
 def coordinate_only_reference(spec, failed_ref):
     """An arbitrary coordinate with no catalogue entry: stationary, never presented as catalogued."""
     return ReferenceAstrometry(target_id=spec.target_id, catalogue="coordinate", status="COORDINATE_ONLY", reason=failed_ref.reason, source_id=None,
-                               ra_deg=spec.seed_ra_deg, dec_deg=spec.seed_dec_deg, epoch_jyear=2000.0, epoch_mjd=astrometry.jyear_to_mjd(2000.0),
-                               pm_source="none: stationary assumed", selection_rule=failed_ref.selection_rule, service=failed_ref.service)
+                               ra_deg=spec.seed_ra_deg, dec_deg=spec.seed_dec_deg, epoch_jyear=spec.seed_epoch_jyear, epoch_mjd=astrometry.jyear_to_mjd(spec.seed_epoch_jyear),
+                               pm_source="unavailable; fixed measurement reference", selection_rule=failed_ref.selection_rule, service=failed_ref.service,
+                               alternatives=failed_ref.alternatives)
 
 
 def cutout_geometry(spec, ref, opts, selected: list):
@@ -200,7 +201,10 @@ def _catwise_neighbour(ref: ReferenceAstrometry, service: CachedService) -> dict
                 "note": "no CatWISE2020 entry within the radius; this is not evidence about the target (catalogue incompleteness, saturation or blending are possible)"}
     best = min(rows, key=lambda r: float(angular_separation_deg(float(r["ra_pm"]), float(r["dec_pm"]), e.ra_deg, e.dec_deg)))
     sep = float(angular_separation_deg(float(best["ra_pm"]), float(best["dec_pm"]), e.ra_deg, e.dec_deg)) * 3600.0
-    return {"status": "MATCH" if len(rows) == 1 else "AMBIGUOUS", "n_candidates": len(rows), "source_name": best["source_name"], "separation_arcsec": sep,
+    status = "MATCH" if len(rows) == 1 else "AMBIGUOUS"
+    if ref.status == "COORDINATE_ONLY":
+        status = "NEARBY_ENTRY" if len(rows) == 1 else "AMBIGUOUS"
+    return {"status": status, "n_candidates": len(rows), "source_name": best["source_name"], "separation_arcsec": sep,
             "w1_vega": astrometry._f(best["w1mpro_pm"]), "w2_vega": astrometry._f(best["w2mpro_pm"]), "pm_mas_yr": [astrometry._f(best["pmra"]) * 1e3 if astrometry._f(best["pmra"]) is not None else None,
                                                                                                                astrometry._f(best["pmdec"]) * 1e3 if astrometry._f(best["pmdec"]) is not None else None]}
 
@@ -296,9 +300,12 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     result["discovery"] = {"source_id": source.source_id, "outcome": disc.outcome.value, "filters": filters, "origin": disc.provenance.origin.value,
                            "route": getattr(source, "last_discovery", None), "notes": disc.provenance.notes,
                            "failed_items": plain(disc.failed_items)}
-    if disc.outcome is ResultOutcome.NO_OBSERVATIONS or not disc.observations:
+    if not disc.observations and disc.outcome is not ResultOutcome.NO_OBSERVATIONS:
+        result["failed_items"].extend(plain(disc.failed_items))
+        return _finish(result, created, "BLOCKED", "FAILED", "discovery returned no usable exposure records; coverage is unknown", settings, opts, store)
+    if disc.outcome is ResultOutcome.NO_OBSERVATIONS:
         result["coverage"] = {"n_discovered": 0, "n_selected": 0, "n_measured": 0}
-        return _finish(result, created, "COMPLETED", "LIMITED_BY_DATA", "the archive lists no SPHEREx observation covering this position with the filters", settings, opts, store)
+        return _finish(result, created, "COMPLETED", "LIMITED_BY_DATA", "the searched collection returned no exposures at this position with the selected filters", settings, opts, store)
     selected, rule = select_observations(list(disc.observations), opts.max_observations, config.temporal.epoch_gap_days)
     result["coverage"] = _coverage_summary(list(disc.observations), selected, config.temporal.epoch_gap_days)
     result["selection"] = rule
@@ -393,7 +400,7 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
         note("cross-checking CatWISE2020")
         ctx["catwise_context"] = _catwise_neighbour(ref, catwise_svc)
     wise = _wise_reference_flux(ref)
-    if wise is None and isinstance(ctx.get("catwise_context"), dict) and ctx["catwise_context"].get("w2_vega") is not None:
+    if wise is None and (ctx.get("catwise_context") or {}).get("status") == "MATCH" and (ref.status == "RESOLVED"):
         wise = _wise_reference_flux(ReferenceAstrometry(target_id="x", catalogue="c", status="RESOLVED", ra_deg=0, dec_deg=0,
                                                        magnitudes={"W1_vega": ctx["catwise_context"].get("w1_vega"), "W2_vega": ctx["catwise_context"].get("w2_vega")}))
     ctx["wise_reference_flux"] = wise
@@ -401,16 +408,19 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     result["detectability"] = _detectability(measurements, wise)
     # 7. analyses ------------------------------------------------------------------------------
     note("analysing")
-    analyses: dict = {}
-    if spec.category == MOVING or (ref.has_proper_motion and math.hypot(ref.pmra_mas_yr, ref.pmdec_mas_yr) > 1000.0):
-        analyses["motion"] = analyse_motion(measurements, ref, config.association.registration_floor_arcsec)
-    if spec.category == VARIABLE or spec.category == MOVING:
-        analyses["variability"] = analyse_variability(measurements, config)
+    analyses = {"motion": analyse_motion(measurements, ref, config.association.registration_floor_arcsec),
+                "variability": analyse_variability(measurements, config)}
     result["analyses"] = analyses
     primary = analyses["motion"] if spec.category == MOVING else analyses["variability"]
-    builder = hypotheses.build_moving if spec.category == MOVING else hypotheses.build_variable
-    hyps, evidence, ev_ids = builder(spec.target_id, ref, primary, ctx)
-    result["hypotheses"], result["evidence"] = hyps, evidence
+    methods = [("motion", hypotheses.build_moving), ("variability", hypotheses.build_variable)]
+    if spec.category == VARIABLE:
+        methods.reverse()
+    result["hypotheses"], result["evidence"] = [], []
+    for i, (dimension, build) in enumerate(methods):
+        hyps, evidence, _ = build(spec.target_id, ref, analyses[dimension], ctx,
+                                  insufficient_slug=f"insufficient_evidence_{dimension}" if i else "insufficient_evidence")
+        result["hypotheses"].extend(dict(h, analysis=dimension) for h in hyps)
+        result["evidence"].extend(evidence)
     # 8. blind pipeline run -----------------------------------------------------------------------
     if opts.blind_pipeline and n_meas:
         note("running the blind HEIMDALL pipeline on the same exposures")
@@ -467,7 +477,18 @@ def _finish(result: dict, created: datetime, execution: str, test_status: str, w
         result["conclusion"] = {"quick_answer": f"No scientific measurement was made: {why}.", "test_status": test_status, "test_status_reason": why}
     tid = result["target"]["target_id"]
     result["investigation_id"] = f"tinv:{tid}:{canonical_hash([result['target'], result['options'], result['config_hash'], created.isoformat()])[7:15]}"
-    result["reproduce"] = f"python3 -m heimdall target run {tid}" + (f" --max-observations {opts.max_observations}" if opts.max_observations != 16 else "")
+    target = result["target"]
+    selector = (f"--ra {target['seed_ra_deg']} --dec {target['seed_dec_deg']} --category {target['category']}"
+                if tid.startswith("COORD-") else tid)
+    command = f"python3 -m heimdall target run {selector} --max-observations {opts.max_observations}"
+    if (result.get("discovery") or {}).get("source_id") == "local-fits":
+        command += " --source local-fits"  # reads the operator's configured HEIMDALL_LOCAL_FITS_DIR
+    if opts.detectors:
+        command += " --detectors " + ",".join(map(str, opts.detectors))
+    for flag, value in (("mjd-start", opts.mjd_start), ("mjd-end", opts.mjd_end), ("cutout-size", opts.cutout_size_deg), ("max-seconds", opts.max_seconds)):
+        if value is not None:
+            command += f" --{flag} {value}"
+    result["reproduce"] = command + ("" if opts.context else " --no-context") + ("" if opts.blind_pipeline else " --no-blind")
     result["results_hash"] = canonical_hash({k: result.get(k) for k in ("target", "reference", "coverage", "analyses", "hypotheses", "conclusion", "config_hash")})
     out = plain(result)
     if opts.save:

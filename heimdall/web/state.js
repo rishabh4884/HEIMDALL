@@ -27,6 +27,23 @@ const FILTER_KEYS = { detector: "f.det", release: "f.rel", quality: "f.q", start
 const NUMERIC_FILTERS = new Set(["start", "end", "waveStart", "waveEnd"]);
 const finite = (x) => typeof x === "number" && Number.isFinite(x);
 
+export function investigationTarget(id, doc) {
+  const target = doc?.target;
+  let request = { target_id: id };
+  if (id.startsWith("COORD-")) {
+    if (target?.target_id !== id || !Number.isFinite(target.seed_ra_deg) || !Number.isFinite(target.seed_dec_deg)) return null;
+    request = { ra: target.seed_ra_deg, dec: target.seed_dec_deg, category: target.category };
+  }
+  if (target?.target_id === id && doc.options) {
+    const options = {};
+    for (const key of ["detectors", "max_observations", "mjd_start", "mjd_end", "cutout_size_deg", "context", "blind_pipeline"]) {
+      if (doc.options[key] != null) options[key] = doc.options[key];
+    }
+    request.options = options;
+  }
+  return request;
+}
+
 export function targetOfVersion(id) {
   const m = /^tinv:(.+):[0-9a-f]{8}$/.exec(id || "");
   return m ? m[1] : null;

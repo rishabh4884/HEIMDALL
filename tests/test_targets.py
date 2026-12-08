@@ -174,6 +174,20 @@ class ResolutionTests(unittest.TestCase):
         self.assertEqual(ref.status, "AMBIGUOUS")
         self.assertEqual(len(ref.alternatives), 1)
 
+    def test_coordinate_search_requires_one_close_match_even_with_a_bright_neighbour(self):
+        cases = [([20], None), ([.2, 20], "Gaia DR3 0"), ([.2, .6, 20], None)]
+        for i, (offsets, expected) in enumerate(cases):
+            with self.subTest(offsets=offsets):
+                spec = TargetSpec.from_coordinates(118.3 + i, -30.1)
+                rows = [(j, spec.seed_ra_deg, spec.seed_dec_deg + d / 3600, .1, .1, 0, 0, .1, .1, 1, .1, 6 if d == 20 else 18, 2016)
+                        for j, d in enumerate(offsets)]
+                svc, _ = self.service(gaia_csv(rows))
+                ref = astrometry.resolve(spec, svc)
+                self.assertEqual(ref.source_id, expected)
+                if expected is None:
+                    self.assertEqual(ref.status, "UNRESOLVED")
+                    self.assertTrue(ref.alternatives)
+
     def test_offline_mode_reports_offline_not_cached(self):
         s = load_settings(environ={"HEIMDALL_CACHE_DIR": self.tmp, "HEIMDALL_OFFLINE": "1"})
         ref = astrometry.resolve(NASA_TARGETS["NASA-05"], CachedService("gaia", s))
@@ -189,6 +203,17 @@ class ResolutionTests(unittest.TestCase):
         self.assertAlmostEqual(ref.pmra_mas_yr, -8000.0)
         self.assertEqual((ref.parallax_mas, ref.parallax_err_mas), (450, 31))
         self.assertEqual(ref.epoch_mjd, astrometry.CATWISE_REFERENCE_MJD)
+
+    def test_catwise_neighbour_is_context_when_sky_position_has_no_identity(self):
+        from heimdall.targets.investigate import _catwise_neighbour
+        head = ",".join(astrometry.CATWISE_COLUMNS)
+        row = "J1500,150.001,2,0.1,0.1,0,0,0.1,0.1,16,0.1,15,0.1,1N105,0,0.031"
+        svc, _ = self.service((head + "\n" + row + "\n").encode())
+        ref = ref_with()
+        ref.status, ref.source_id = "COORDINATE_ONLY", None
+        nearby = _catwise_neighbour(ref, svc)
+        self.assertEqual(nearby["status"], "NEARBY_ENTRY")
+        self.assertEqual(nearby["w2_vega"], 15)
 
 
 def sim_motion(n_epochs=4, per_epoch=3, v_true=(1.0, 0.0), v_cat=(1.0, 0.0), sigma=0.2, reg_sigma=0.15, n_controls=8, seed=3, span_d=300.0, drift=(0.0, 0.0)):
@@ -234,11 +259,46 @@ class MotionTests(unittest.TestCase):
         ref = ref_with(pmra=v_cat[0] * 1e3, pmdec=v_cat[1] * 1e3, ra=150.0, dec=0.0)
         return analyse_motion(ms, ref, FLOOR, mjd_ref=61100.0)
 
+    def test_arbitrary_positions_recover_motion_without_manufacturing_a_catalogue_test(self):
+        rng = np.random.default_rng(7851)
+        for ra, dec in zip(rng.uniform(0, 360, 6), np.degrees(np.arcsin(rng.uniform(-1, 1, 6)))):
+            ref = ref_with(ra=ra, dec=dec, pmra=None, pmdec=None)
+            ref.status, ref.source_id = "COORDINATE_ONLY", None
+            for velocity in (0, 4):
+                ms = sim_motion(v_true=(velocity, 0), v_cat=(0, 0))
+                for m in ms:
+                    m["expected"].update(ra_deg=ra, dec_deg=dec)
+                motion = analyse_motion(ms, ref, FLOOR)
+                self.assertAlmostEqual(motion["fitted_velocity_arcsec_yr"]["east"], velocity, delta=.6)
+                self.assertEqual(motion["verdict"], "APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION" if velocity else "NO_SIGNIFICANT_MOTION")
+                self.assertNotIn("catalogue", motion["chi2"])
+                self.assertNotIn("expected_offset_arcsec", motion["track"][0])
+                hyps, ev, _ = hypotheses.build_moving("arbitrary", ref, motion, {})
+                self.assertEqual(next(h["status"] for h in hyps if h["slug"] == "catalogue_motion"), "NOT_ASSESSABLE")
+                self.assertFalse(any(e["name"] == "catalogue_chi2" for e in ev))
+                self.assertEqual(analyse_motion(ms[:1], ref, FLOOR)["status"], "NOT_ASSESSABLE")
+
     def test_positive_control_motion_matching_the_catalogue(self):
         out = self.run_case(v_true=(3.0, 0.0), v_cat=(3.0, 0.0))
         self.assertEqual(out["status"], "COMPLETED")
         self.assertEqual(out["verdict"], "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE")
         self.assertAlmostEqual(out["fitted_velocity_arcsec_yr"]["east"], 3.0, delta=4 * out["fitted_velocity_arcsec_yr"]["sigma_east"])
+
+    def test_same_positions_have_same_free_fit_with_and_without_a_catalogue_identity(self):
+        from dataclasses import replace
+        measurements = sim_motion(v_true=(3, -.75), v_cat=(0, 0))
+        named = ref_with()
+        named.target_id = "NASA-02"
+        coord = replace(named, target_id="COORD-150.00000+2.00000", status="COORDINATE_ONLY",
+                        source_id=None, pmra_mas_yr=None, pmdec_mas_yr=None)
+        known = analyse_motion(measurements, named, FLOOR)
+        unknown = analyse_motion(measurements, coord, FLOOR)
+        for key in ("fitted_velocity_arcsec_yr", "control_null_test", "motion_detection_sigma", "excluded"):
+            self.assertEqual(known[key], unknown[key])
+        for model in ("linear", "stationary", "stationary_vs_linear"):
+            self.assertEqual(known["chi2"][model], unknown["chi2"][model])
+        self.assertTrue(known["catalogue_comparison_available"])
+        self.assertFalse(unknown["catalogue_comparison_available"])
 
     def test_motion_that_contradicts_the_catalogue_is_flagged(self):
         out = self.run_case(v_true=(3.0, 0.0), v_cat=(0.0, 3.0))
@@ -529,6 +589,48 @@ class IntegratedTargetTests(unittest.TestCase):
         self.assertIn("could not be computed", v["verdict_reason"])
         self.assertTrue(v["caveats"])
         self.assertEqual(v["period_assessment"]["status"], "NOT_ASSESSABLE")
+
+    def test_uncatalogued_fields_recover_injected_flux_and_distinguish_absent_coverage(self):
+        from heimdall.targets.claims import build_claims
+        rng = np.random.default_rng(384021)
+        for i in range(2):
+            ra, dec = rng.uniform(0, 360), np.degrees(np.arcsin(rng.uniform(-1, 1)))
+            field = generated(f"coordinate-parity-{i}", ra0=ra, dec0=dec)
+            opts = dict(category="VARIABLE_STAR", source_id="local-fits", local_root=str(field.directory),
+                        max_observations=24, detectors=(1, 2), cutout_size_deg=.15, context=False, save=False)
+            source = field.truth["variable"]
+            run = self.engine.investigate_target(ra=source["ra"], dec=source["dec"], **opts)
+            self.assertEqual(run["reference"]["status"], "COORDINATE_ONLY")
+            self.assertEqual(run["analyses"]["variability"]["verdict"], self.result["analyses"]["variability"]["verdict"])
+            self.assertGreater(run["blind_pipeline"]["blind_detection_near_expected_target"]["n_with_blind_detection"], 0)
+            blank = self.engine.investigate_target(ra=(ra + 180) % 360, dec=-dec, **opts)
+            self.assertEqual(blank["coverage"]["n_discovered"], 0)
+            self.assertEqual(blank["status"]["test_status"], "LIMITED_BY_DATA")
+            claim = build_claims(blank)["claims"][0]
+            self.assertEqual((claim["analysis"], claim["claim_type"]), ("coverage", "LIMITED_BY_DATA"))
+            self.assertEqual(claim["values"][0]["value"], 0)
+
+    def test_switching_primary_question_keeps_both_analyses_and_their_evidence(self):
+        source = self.gen.truth["variable"]
+        moving = self.engine.investigate_target(ra=source["ra"], dec=source["dec"], category="MOVING_OBJECT", source_id="local-fits",
+                                                local_root=str(self.gen.directory), max_observations=24, detectors=(1, 2),
+                                                cutout_size_deg=.15, context=False, blind_pipeline=False, save=False)
+        self.assertEqual(moving["analyses"], self.result["analyses"])
+        self.assertEqual({e["evidence_id"] for e in moving["evidence"]}, {e["evidence_id"] for e in self.result["evidence"]})
+        self.assertEqual({h["analysis"] for h in moving["hypotheses"]}, {"motion", "variability"})
+        for doc in (moving, self.result):
+            self.assertEqual(len(doc["hypotheses"]), len({h["hypothesis_id"] for h in doc["hypotheses"]}))
+            self.assertIn(f"--ra {source['ra']} --dec {source['dec']}", doc["reproduce"])
+
+    def test_failed_file_scan_does_not_claim_zero_sky_coverage(self):
+        from heimdall.targets.claims import build_claims
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "unreadable.fits").write_bytes(b"damaged")
+            run = self.engine.investigate_target(ra=68, dec=30, source_id="local-fits", local_root=root, save=False)
+        self.assertEqual(run["status"]["execution"], "BLOCKED")
+        self.assertIn("coverage is unknown", run["status"]["reason"])
+        self.assertTrue(run["discovery"]["failed_items"])
+        self.assertEqual(build_claims(run)["claims"][0]["claim_type"], "BLOCKED")
 
     def test_reference_is_coordinate_only_and_never_pretends_to_be_catalogued(self):
         ref = self.result["reference"]
@@ -1034,6 +1136,22 @@ class ClaimValidationScopeTests(unittest.TestCase):
 
 
 class PatternRecordTests(unittest.TestCase):
+    def test_archived_coordinate_fit_keeps_the_measured_speed_and_suppresses_catalogue_agreement(self):
+        from heimdall.patterns import build_patterns
+        from heimdall.targets.claims import build_claims
+        doc = {"reference": {"status": "COORDINATE_ONLY"}, "evidence": [
+            {"evidence_id": name, "name": name, "source": "targets.motion", "dependency_group": "centroids"}
+            for name in ("catalogue_chi2", "stationary_vs_linear")], "analyses": {"motion": {
+                "status": "COMPLETED", "verdict": "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE",
+                "fitted_velocity_arcsec_yr": {"total": 2.3}, "catalogue_velocity_arcsec_yr": {"total": 0}}}}
+        dim = build_patterns(doc)["dimensions"][0]
+        self.assertEqual(dim["finding"], "MEASURED_TRACK")
+        self.assertIsNone(dim["quantities"]["catalogue_velocity_arcsec_yr"])
+        self.assertEqual(dim["links"]["evidence"], ["stationary_vs_linear"])
+        claim = build_claims(doc)["claims"][0]
+        self.assertEqual(claim["claim_type"], "INCONCLUSIVE")
+        self.assertEqual([v["name"] for v in claim["values"]], ["fitted_apparent_velocity"])
+
     def test_failed_catalogue_and_unknown_flux_ratio_are_distinct_from_a_negative_search(self):
         from heimdall.patterns import build_patterns
         from heimdall.targets.neighbours import assess_neighbours

@@ -6,8 +6,8 @@ required). The result is a **new linked version**: new ``investigation_id``, ``s
 method versions, verdict change), and ``latest.json`` points to it. The superseded file is never modified; the supersession is also
 appended to ``supersessions.jsonl`` in the target directory.
 
-Scope today: the variability analysis of targets whose hypotheses and conclusion do not depend on it (moving-object targets, whose
-primary analysis is motion). A variable-star target whose verdict changes needs a full rerun (hypotheses are built from variability).
+Scope: archived moving-object investigations that built hypotheses from motion alone. A result with variability hypotheses
+requires a full rerun to keep its evidence, alternatives and verdict consistent.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ def reevaluate_variability(state_dir: Path, config, target_id: str, *, reason: s
         raise HeimdallError.of(ErrorCode.INPUT_INVALID, "per-series statistics do not reproduce from the saved measurements; a full rerun is required")
     if (var_new["verdict"], var_new["verdict_reason"]) == (var_old["verdict"], var_old["verdict_reason"]):
         return {"changed": False, "reason": "the corrected rule gives the same verdict", "investigation_id": old["investigation_id"], "verdict": var_old["verdict"]}
-    if old["target"].get("category") != MOVING:
+    if old["target"].get("category") != MOVING or any(h.get("analysis") == "variability" for h in old.get("hypotheses", [])):
         raise HeimdallError.of(ErrorCode.INPUT_INVALID, "hypotheses of this target depend on the variability verdict; run a full investigation instead")
     now = now or datetime.now(UTC)
     new = copy.deepcopy(old)

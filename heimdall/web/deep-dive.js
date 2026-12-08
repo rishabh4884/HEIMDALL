@@ -26,7 +26,7 @@ export function reviewFindings(doc) {
       const measurement = measurements.get(id);
       const expected = cameraAt(measurement?.expected, .12);
       observations.set(id, { kind: "observation", id, camera: expected || camera, checks: [],
-        anchor: expected ? { ra: expected.ra, dec: expected.dec, label: "Predicted target position" } : null,
+        anchor: expected ? { ra: expected.ra, dec: expected.dec, label: doc.reference?.status === "COORDINATE_ONLY" ? "Requested sky position" : "Predicted target position" } : null,
         detector: measurement?.detector, wavelength: measurement?.wavelength_um });
     }
     observations.get(id).checks.push({ method, why });
@@ -103,7 +103,7 @@ export function reportFinding(report, doc, obsId) {
   if (skipped) detail.push(skipped.reason + ".");
   return { kind: "observation", id: obsId, title: inGap ? "Motion-track gap" : fit ? "Point-source fit review" : "Image-fit comparison unavailable",
     detail: detail.join(" "), camera: expected, detector: m.detector, wavelength: m.wavelength_um,
-    anchor: expected ? { ra: expected.ra, dec: expected.dec, label: "Predicted target position" } : null };
+    anchor: expected ? { ra: expected.ra, dec: expected.dec, label: doc.reference?.status === "COORDINATE_ONLY" ? "Requested sky position" : "Predicted target position" } : null };
 }
 
 export function firstReviewExposure(report) {

@@ -1,12 +1,40 @@
 // Pure frontend modules under node:test: identity/link model, transport classification, job polling, bands, epochs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { identify, parse, parseCoordinates, serialize, orderItems, targetOfVersion } from "../heimdall/web/state.js";
+import { identify, investigationTarget, parse, parseCoordinates, serialize, orderItems, targetOfVersion } from "../heimdall/web/state.js";
 import { ApiClient, FAILURE, classify, describe } from "../heimdall/web/api.js";
 import { JobTracker, summarize, ACTIVE_MS, BACKOFF_MS } from "../heimdall/web/jobs.js";
 import { planeInfo, allPlanes, fractionalChannel, measurementMarks } from "../heimdall/web/bands.js";
 import { buildEpochs, positions, gaps, dwell, findEpoch, formatEpoch } from "../heimdall/web/timeline.js";
 import { insidePolygon, area } from "../heimdall/web/sky.js";
+
+test("coordinate reruns retain the saved precision, category and observing window", () => {
+  const id = "COORD-118.30000-30.10000";
+  const doc = { target: { target_id: id, seed_ra_deg: 118.30000421, seed_dec_deg: -30.10000031, category: "VARIABLE_STAR" },
+    options: { detectors: [2, 6], mjd_start: 60999, blind_pipeline: false, mjd_end: null, save: true } };
+  assert.deepEqual(investigationTarget(id, doc), { ra: 118.30000421, dec: -30.10000031, category: "VARIABLE_STAR",
+    options: { detectors: [2, 6], mjd_start: 60999, blind_pipeline: false } });
+  assert.equal(investigationTarget(id, {}), null);
+  assert.deepEqual(investigationTarget("NASA-02", {}), { target_id: "NASA-02" });
+});
+
+test("an archived coordinate motion chart exposes only the observed positions", async () => {
+  const { chartModel } = await import("../heimdall/web/charts.js");
+  const { answerPage } = await import("../heimdall/web/views.js");
+  const motion = { status: "COMPLETED", fitted_velocity_arcsec_yr: { total: 0, east: 0, north: 0, sigma_east: .5, sigma_north: .2 },
+    catalogue_velocity_arcsec_yr: { total: 0 }, track: [{ obs_id: "obs", mjd: 60421, measured_offset_arcsec: [1, 2],
+      expected_offset_arcsec: [0, 0], sigma_arcsec: [.3, .4] }], n_usable: 4, n_epochs: 3, baseline_days: 50,
+    thresholds: { detect_sigma: 5 }, motion_detection_sigma: 0.2 };
+  const state = { doc: { reference: { status: "COORDINATE_ONLY" }, data_origin: "REAL", analyses: { motion } }, panelErrors: {} };
+  const chart = chartModel(state, () => true, "motion", 0);
+  assert.deepEqual(chart.points.map(p => p.cls), ["observed"]);
+  assert.match(answerPage(state), /catalogue proper-motion prediction is unavailable/i);
+  state.doc.reference.status = "RESOLVED";
+  assert.deepEqual(chartModel(state, () => true, "motion", 0).points.map(p => p.cls), ["observed", "reference"]);
+  const named = answerPage(state);
+  assert.match(named, /stationary-versus-moving test/i);
+  assert.doesNotMatch(named, /a stationary source is rejected|NaN/);
+});
 
 test("view links round-trip every reproducible part and never carry credentials", () => {
   const view = { record: { kind: "version", id: "tinv:NASA-02:0c714738" }, camera: { ra: 331.1, dec: -56.8, span: .12 }, plane: 40,

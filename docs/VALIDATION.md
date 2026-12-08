@@ -4,6 +4,32 @@ Validation is executable (`heimdall/engine/validation.py`). Its runs are
 stored in the validation registry (`<state_dir>/validation/*.json`) and decide
 the validity state of every candidate significance.
 
+## Coordinate investigation checks
+
+Epsilon Indi B supplies a real example with a measurable track. The regression suite also exercises the following cases independently of that target. Run `python3 -m unittest tests.test_targets`.
+
+| Input | What the test checks |
+|---|---|
+| Identical registered centroids with and without a catalogue identity | Free velocity, uncertainties, stationary and moving model statistics, control-star scatter and excluded images agree. Only the identified source adds a catalogue comparison. |
+| Moving and stationary injections at six seeded sky positions | Significant motion is recovered, a stationary control stays below threshold, and one exposure yields an explicit sampling limit. |
+| Variable sources in simulated FITS at two other seeded positions | Discovery, blind detection and passband variability recover the injected signal. Missing control stars limit the interpretation. The opposite position in each collection has zero matching exposures. |
+| The same FITS exposures, once prioritising motion and once variability | Both analyses and their evidence IDs agree. The selected question determines the headline. |
+| Bright neighbours, multiple close matches and an unreadable FITS collection | The requested coordinate survives an ambiguous identification. A failed file scan reports unknown coverage. |
+
+### Check on genuine exposures
+
+One unnamed position was drawn 52–95 arcseconds from the saved cutout centre in each of five cached fields, using seed `41890215` in target ID order. Each run used up to six checksum-matched local SPHEREx products, a 0.06-degree cutout, and an empty offline catalogue cache. The coordinate was chosen before looking at the pixel values. The blind pipeline completed in all five.
+
+| Parent field | Input RA, Dec (degrees) | Measured images | Stationary versus moving |
+|---|---|---:|---|
+| Barnard’s Star | 269.422175, +4.777824 | 4 | Apparent-motion flag |
+| Epsilon Indi B | 331.068534, −56.802652 | 6 | Motion test unavailable |
+| WISE 0855 | 133.744690, −7.247969 | 6 | Motion test unavailable |
+| RW Aur | 76.938881, +30.409467 | 6 | Motion test unavailable |
+| R Dra | 248.170112, +66.738967 | 6 | No significant motion |
+
+All five lacked enough comparable photometry for a variability verdict. The apparent-motion flag records a model comparison at an unidentified position. Its astrophysical origin is unknown. These checks exercise real noise and incomplete evidence. They do not establish source recovery or false-positive rates across the sky. Estimating those rates requires independent held-out fields, controls and injections stratified by crowding, wavelength, cadence and brightness.
+
 ## Levels: what a run can establish
 
 | Level | Meaning | Establishes | Never establishes |

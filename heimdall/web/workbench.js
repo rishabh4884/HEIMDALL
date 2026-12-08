@@ -5,7 +5,7 @@ import { wavelengths, equatorialToGalactic } from "./hips.js";
 import { renderChart } from "./charts.js";
 import { measurementWindow } from "./measurement-window.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
-import { DEFAULT_LAYERS, LAYERS, identify, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
+import { DEFAULT_LAYERS, LAYERS, identify, investigationTarget, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
 import { JobTracker } from "./jobs.js";
 import { allPlanes, exposurePlane, fractionalChannel, measurementMarks, planeInfo, CHANNELS, DETECTOR_RANGE_UM } from "./bands.js";
 import { buildEpochs, dwell, findEpoch, formatEpoch, gaps, positions } from "./timeline.js";
@@ -416,7 +416,7 @@ function canvasLayers() {
   const c = fieldCenter();
   const atFrame = (r) => matches(r, true);
   const p = doc.reference?.position_at_discovery_epoch || doc.reference;
-  const ref = finite(p?.ra_deg) && finite(p.dec_deg) ? [{ ra: p.ra_deg, dec: p.dec_deg, label: "Catalogue position at recorded epoch", id: "reference", kind: "reference" }] : [];
+  const ref = finite(p?.ra_deg) && finite(p.dec_deg) ? [{ ra: p.ra_deg, dec: p.dec_deg, label: doc.reference?.status === "COORDINATE_ONLY" ? "Requested sky position" : "Catalogue position at recorded epoch", id: "reference", kind: "reference" }] : [];
   if (c && !ref.length && state.record?.kind === "target") ref.push({ ...c, id: "target-seed", kind: "reference", label: "Target seed position" });
   if (sky.view.span === 360 || !state.record) for (const t of state.targets) {
     if (finite(t.seed?.ra_deg)) ref.push({ ra: t.seed.ra_deg, dec: t.seed.dec_deg, id: t.target_id, kind: "target", label: `${t.name} · registered target seed` });
@@ -1393,9 +1393,10 @@ function regionDialog(category = "field") {
       ${opt("coverage", "Browse coverage (metadata only; never analysis)", "coverage")}
       <label class="inline"><input type="radio" name="intent" value="select" ${category === "select" ? "checked" : ""}> Select plotted records within the radius</label>
       ${opt("field", "Run a blind field investigation", "field_run")}
-      ${opt("MOVING_OBJECT", "Run a motion test at this position", "target_investigation")}
-      ${opt("VARIABLE_STAR", "Run a variability test at this position", "target_investigation")}
+      ${opt("MOVING_OBJECT", "Investigate this position · motion first", "target_investigation")}
+      ${opt("VARIABLE_STAR", "Investigate this position · variability first", "target_investigation")}
     </fieldset>
+    <p class="compact">Both position investigations assess motion and brightness. The choice sets the headline. Catalogue matching uses the entered position at epoch J2000.</p>
     <details class="limits"><summary>Request limits (optional)</summary>
       <div class="field-grid">
         <label>Detectors <input name="detectors" placeholder="all, or e.g. 2,5" pattern="[1-6](,[1-6])*" aria-describedby="limits-error"></label>
@@ -1629,7 +1630,11 @@ function runAction(el) {
       state.compare = { a: id, b };
       return openTrace("compare", `${id}..${b}`, { push: true, request: () => client.get("/compare", { params: { a: id, b } }) });
     }
-    case "submit-target": return submit("/investigations", { target_id: id }, `New run of ${id}`);
+    case "submit-target": {
+      const request = investigationTarget(id, state.doc);
+      if (!request) return notice("Open the saved target to recover its original coordinates.", "error");
+      return submit("/investigations", request, `New run of ${id}`);
+    }
     case "job": case "track-job": jobs.track(id); return showJobsDialog();
     case "cancel-job": if (confirm("Cancel this job? Shared prerequisite jobs keep running for other requests.")) jobs.cancel(id).catch((e) => notice(describe(e).message, "error")); return;
     case "forget-job": jobs.forget(id); return renderJobsDialog();

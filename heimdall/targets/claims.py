@@ -22,11 +22,13 @@ from ..pipeline.results import canonical_hash
 
 CLAIMS_SCHEMA = "heimdall.claims/1.0"
 from .neighbours import gaia_only_blend_exclusion
+from .motion import legacy_coordinate_fit
 
-CLAIMS_METHOD_VERSION = "1.3.1"  # 1.3.0: method validation sets strength/wording; unvalidated DETECTION -> CANDIDATE; claim-derived quick answer. Earlier:  # 1.1.0: analysis-specific artefact gate; 1.2.0: complete expected-hypothesis accounting, evidence/provenance/uncertainty audits
+CLAIMS_METHOD_VERSION = "1.4.0"  # 1.3.0: method validation sets strength/wording; unvalidated DETECTION -> CANDIDATE; claim-derived quick answer. Earlier:  # 1.1.0: analysis-specific artefact gate; 1.2.0: complete expected-hypothesis accounting, evidence/provenance/uncertainty audits
 
 # What each analysis verdict may claim. Strength order (strongest first) is used for downgrades.
 MOTION_CLAIMS = {
+    "APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION": ("MEASUREMENT", "The measured positions favour motion over a stationary fit. A catalogue proper-motion comparison is unavailable."),
     "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE": ("CONSISTENT_WITH", "The measured apparent motion is consistent with the catalogue proper motion."),
     "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE": ("DETECTION", "Apparent motion was detected that differs from the catalogue proper motion."),
     "NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED": ("INCONCLUSIVE", "No significant motion was measured, but the catalogue motion is also rejected."),
@@ -189,13 +191,17 @@ def _finalise(claim: dict, checks: list[dict]) -> dict:
 def _motion_claim(result: dict, m: dict, base: dict) -> dict:
     ctype, statement = MOTION_CLAIMS.get(m.get("verdict"), ("INCONCLUSIVE", f"Unrecognised motion verdict {m.get('verdict')}."))
     fv, cv = m.get("fitted_velocity_arcsec_yr") or {}, m.get("catalogue_velocity_arcsec_yr") or {}
+    old_coordinate_fit = legacy_coordinate_fit(result.get("reference") or {}, m)
+    if old_coordinate_fit:
+        ctype, statement = "INCONCLUSIVE", "This saved fit used the requested coordinate as its reference. Rerun to assess apparent motion without a catalogue prediction."
+        cv = {}
     values = []
     if fv.get("total") is not None:
         values.append({"name": "fitted_apparent_velocity", "value": fv.get("total"), "east": fv.get("east"), "north": fv.get("north"),
                        "sigma_east": fv.get("sigma_east"), "sigma_north": fv.get("sigma_north"), "unit": "arcsec/yr (angular)", "origin": "MEASURED"})
     if cv.get("total") is not None:
         values.append({"name": "catalogue_velocity", "value": cv.get("total"), "unit": "arcsec/yr (angular)", "origin": "CATALOGUE"})
-    if m.get("velocity_difference_pull_sigma") is not None:
+    if not old_coordinate_fit and m.get("velocity_difference_pull_sigma") is not None:
         values.append({"name": "measured_minus_catalogue", "value": m["velocity_difference_pull_sigma"], "unit": "sigma", "origin": "MEASURED"})
     fitted = [v for v in values if v["name"] == "fitted_apparent_velocity"]
     unc_ok = (all(_finite_positive(v.get("sigma_east")) and _finite_positive(v.get("sigma_north")) for v in fitted)
@@ -205,6 +211,8 @@ def _motion_claim(result: dict, m: dict, base: dict) -> dict:
             f"control-star null test {null.get('status')} ({null.get('n_controls')} controls, pull scatter {null.get('pull_robust_std')})"
             if null else "no control-star null test recorded")
     ev = [e for e in result.get("evidence") or [] if e.get("source") == "targets.motion"]
+    if old_coordinate_fit:
+        ev = [e for e in ev if e.get("name") == "stationary_vs_linear"]
     groups = sorted({e.get("dependency_group") for e in ev if e.get("dependency_group")})
     used = [t.get("obs_id") for t in m.get("track") or []]
     claim = base | {"analysis": "motion", "claim_type": ctype, "statement": statement, "values": values,
@@ -316,6 +324,12 @@ def build_claims(result: dict) -> dict:
         claims.append(_finalise(base | {"analysis": "execution", "claim_type": "BLOCKED", "statement": f"No scientific result: {st.get('reason')}",
                                         "values": [], "method": {}, "evidence_refs": ["status", "failed_items"], "observations_used": [],
                                         "does_not_establish": ["anything about the sky (an archive or service failure is not a non-detection)"]}, []))
+    elif (result.get("discovery") or {}).get("outcome") == "NO_OBSERVATIONS" and (result.get("coverage") or {}).get("n_discovered") == 0:
+        claims.append(_finalise(base | {"analysis": "coverage", "claim_type": "LIMITED_BY_DATA",
+                                        "statement": "The searched collection returned no exposures at this position with these filters. Motion and brightness could not be tested.",
+                                        "values": [{"name": "matching_exposures", "value": 0, "unit": "exposures", "origin": "INVENTORY"}],
+                                        "method": {}, "evidence_refs": ["discovery", "coverage"], "observations_used": [],
+                                        "does_not_establish": ["the presence or absence of a source"]}, []))
     else:
         analyses = result.get("analyses") or {}
         claims += _measurement_claims(result, base)
@@ -325,7 +339,7 @@ def build_claims(result: dict) -> dict:
             claims.append(_variability_claim(result, analyses["variability"], base))
     nxt = [h.get("suggested_next_step") for h in result.get("hypotheses") or [] if h.get("suggested_next_step")]
     primary = "motion" if (result.get("target") or {}).get("category") == "MOVING_OBJECT" else "variability"
-    head = next((c for c in claims if c["analysis"] == primary), next((c for c in claims if c["analysis"] == "execution"), None))
+    head = next((c for c in claims if c["analysis"] == primary), next((c for c in claims if c["analysis"] in ("coverage", "execution")), None))
     return {"schema": CLAIMS_SCHEMA, "method_version": CLAIMS_METHOD_VERSION, "investigation_id": result.get("investigation_id"),
             "quick_answer": quick_answer(head, (result.get("target") or {}).get("name") or target),
             "saved_quick_answer": (result.get("conclusion") or {}).get("quick_answer"),

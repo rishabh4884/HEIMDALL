@@ -43,7 +43,7 @@ def propose(result: dict, service) -> list[dict]:
     target = (result.get("target") or {}).get("target_id")
     opts = dict(result.get("options") or {})
     hyps = {h.get("slug"): h for h in result.get("hypotheses") or []}
-    open_h = sorted(k for k, h in hyps.items() if h.get("status") in OPEN and k != "insufficient_evidence")
+    open_h = sorted(k for k, h in hyps.items() if h.get("status") in OPEN and not k.startswith("insufficient_evidence"))
     an = result.get("analyses") or {}
     motion, var = an.get("motion") or {}, an.get("variability") or {}
     meas = [m for m in result.get("measurements") or [] if m.get("status") == "MEASURED"]
@@ -128,7 +128,7 @@ def plan(engine, target_id: str, *, budget_products: int = 32) -> dict:
         a["state"], a["job_id"], a["outcome"] = r["state"], r["job_id"], json.loads(r["outcome"]) if r["outcome"] else None
     spent = sum(r["est_products"] or 0 for r in rows.values() if r["state"] in ("SUBMITTED", "DONE"))
     runnable = [a for a in acts if a["state"] == "PROPOSED" and spent + a["cost"]["new_products_max"] <= budget_products]
-    hyps_open = [h.get("slug") for h in res.get("hypotheses") or [] if h.get("status") in OPEN and h.get("slug") != "insufficient_evidence"]
+    hyps_open = [h.get("slug") for h in res.get("hypotheses") or [] if h.get("status") in OPEN and not (h.get("slug") or "").startswith("insufficient_evidence")]
     states = {a["state"] for a in acts}
     stop = (None if runnable else "no open competing hypotheses" if not hyps_open else
             "no discriminating action is defined for this result" if not acts else

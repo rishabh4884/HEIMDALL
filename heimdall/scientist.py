@@ -24,6 +24,7 @@ def capabilities(engine) -> dict:
     from .dataservice.schemas import CURRENT_COLLECTIONS, ServiceConfig
     from .server import COVERAGE_GRID_DEG, MAX_BODY
     from .targets.claims import CLAIMS_METHOD_VERSION, VALIDATED_METHODS
+    from .targets.motion import METHOD_VERSION as MOTION_VERSION
     from .targets.variability import METHOD_VERSION as VAR_VERSION
     cfg = ServiceConfig.from_env()
     unval = "UNVALIDATED_ON_REAL_DATA (software-verified on synthetic controls; see docs/VALIDATION.md)"
@@ -48,9 +49,9 @@ def capabilities(engine) -> dict:
              "limits": {"radius_deg_max": 1.0, "page_size_max": 2000, "grid_deg": COVERAGE_GRID_DEG}, "validation": "NOT_APPLICABLE (inventory)",
              "side_effects": "may queue one INDEX job per 0.01-degree cell; never downloads images or runs analysis"},
             {"id": "target_investigation", "entry": "POST /api/v1/investigations", "inputs": ["target_id (NASA-01..05)", "or ra/dec + category"],
-             "prerequisites": ["reference astrometry (Gaia/CatWISE; cached or fetched by a worker)", "indexed region", "verified products + ePSF"],
+             "prerequisites": ["reference astrometry for a named target, or a requested sky position", "indexed region", "verified products + ePSF"],
              "limits": {"max_observations": 64, "cutout_size_deg": [0.01, 0.5]},
-             "methods": {"motion": f"target_motion 1.0.0-provisional: {unval}", "variability": f"target_variability {VAR_VERSION}: {unval}",
+             "methods": {"motion": f"target_motion {MOTION_VERSION}: {unval}", "variability": f"target_variability {VAR_VERSION}: {unval}",
                          "forced_photometry": unval}},
             {"id": "field_run", "entry": "POST /api/v1/runs", "description": "blind detection, association, linking, interpretation on a field",
              "prerequisites": ["prefetched region (else a durable FIELD_INVESTIGATION job)"],
