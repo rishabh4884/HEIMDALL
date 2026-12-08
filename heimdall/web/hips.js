@@ -53,6 +53,36 @@ export function projectSky(ra, dec, center, tilt) {
     latitude(c * Math.cos(tilt) - a * Math.sin(tilt)));
 }
 
+// Columns of the local sky frame in equatorial Cartesian coordinates. They are constant across a raster.
+export function surveyProjection(center, tilt) {
+  const ct = Math.cos(tilt), st = Math.sin(tilt), cc = Math.cos(center), sc = Math.sin(center);
+  const forward = [cc * ct, sc * ct, st], east = [-sc, cc, 0], up = [-cc * st, -sc * st, ct];
+  return [0, 1, 2].map(i => {
+    const column = GAL.map(row => row[i]);
+    return [dot(column, forward), dot(column, east), dot(column, up)];
+  });
+}
+
+// Exact inverse of the opened Hammer view. HEALPix only needs longitude in quadrants and sin(declination).
+// The caller reuses the output pair across pixels.
+export function surveyDirection(px, py, amount, rotation, out) {
+  const lens = 2 / (1 + Math.sqrt(1 + 4 * amount * (px * px + py * py)));
+  const x = px * lens, y = py * lens, r2 = x * x + y * y;
+  if (r2 > 1) return false;
+  const k = Math.sqrt(2 - r2), d = 1 - r2, b = k * x;
+  const parallel = Math.sqrt(d * d + b * b);
+  const forward = parallel ? (d * d - b * b) / parallel : 0;
+  const east = parallel ? 2 * d * b / parallel : 0;
+  const up = k * y;
+  const [rx, ry, rz] = rotation;
+  const a = rx[0] * forward + rx[1] * east + rx[2] * up;
+  const c = ry[0] * forward + ry[1] * east + ry[2] * up;
+  const longitude = Math.atan2(c, a) / (Math.PI / 2);
+  out[0] = longitude < 0 ? (longitude + 4) % 4 : longitude;
+  out[1] = Math.max(-1, Math.min(1, rz[0] * forward + rz[1] * east + rz[2] * up));
+  return true;
+}
+
 function spread(n) {
   n = (n | (n << 8)) & 0x00ff00ff;
   n = (n | (n << 4)) & 0x0f0f0f0f;
@@ -61,9 +91,8 @@ function spread(n) {
 }
 
 // HEALPix NESTED face and integer coordinates at the requested fine order.
-function faceXY(ra, dec, nside) {
-  const z = Math.sin(dec * RAD), za = Math.abs(z);
-  const tt = LON(ra) / 90;
+function faceXY(tt, z, nside) {
+  const za = Math.abs(z);
   if (za <= 2 / 3) {
     const p = nside * (tt + .5), q = nside * z * .75;
     const jp = p - q, jm = p + q;
@@ -77,7 +106,11 @@ function faceXY(ra, dec, nside) {
 }
 
 export function tileSample(ra, dec, order, pixelBits, fractional = false) {
-  const [face, ix, iy] = faceXY(ra, dec, 2 ** (order + pixelBits));
+  return sampleDirection(LON(ra) / 90, Math.sin(dec * RAD), order, pixelBits, fractional);
+}
+
+function sampleDirection(longitude, z, order, pixelBits, fractional) {
+  const [face, ix, iy] = faceXY(longitude, z, 2 ** (order + pixelBits));
   const size = 1 << pixelBits;
   const nside = 2 ** (order + pixelBits);
   const x = Math.min(nside - 1e-8, ix), y = Math.min(nside - 1e-8, iy);
@@ -213,37 +246,48 @@ export class SurveyImage {
     if (signature !== this.signature) {
       this.signature = signature;
       const order = all ? 0 : Math.min(5, Math.max(0, Math.ceil(Math.log2(58.6 * Math.max(geometry.sx, geometry.sy) / 512))));
-      this.render(atlas, map, geometry, width, height, order, moving);
+      this.render(atlas, geometry, width, height, order, moving);
     }
     ctx.drawImage(this.layer, left, top, right - left, bottom - top);
   }
 
-  render(atlas, map, g, width, height, order, moving) {
-    this.layer.width = width;
-    this.layer.height = height;
-    const out = this.context.createImageData(width, height);
+  render(atlas, g, width, height, order, moving) {
+    if (!this.output || this.output.width !== width || this.output.height !== height) {
+      this.layer.width = width;
+      this.layer.height = height;
+      this.output = this.context.createImageData(width, height);
+    }
+    const out = this.output;
     const cols = atlas.width / 64;
     const tiles = new Map();
     const rgba = out.data;
     const stepX = (g.right - g.left) / width, stepY = (g.bottom - g.top) / height;
     const scale = this.contrast ? 2 ** (this.contrast / 50) : 1;
+    const rotation = surveyProjection(g.center, g.tilt);
+    const direction = [0, 0];
+    const xs = new Float64Array(width);
+    for (let x = 0; x < width; x++) xs[x] = (g.cx - (g.left + (x + .5) * stepX)) / g.rx;
     let ready = false;
     for (let y = 0; y < height; y++) {
+      const py = (g.cy - (g.top + (y + .5) * stepY)) / g.ry;
       for (let x = 0; x < width; x++) {
-        const location = map.world(g.left + (x + .5) * stepX, g.top + (y + .5) * stepY, g);
-        if (!location || location[1] < -90 || location[1] > 90) continue;
-        const [ra, dec] = location;
+        if (!surveyDirection(xs[x], py, g.amount, rotation, direction)) {
+          rgba[(y * width + x) * 4 + 3] = 0;
+          continue;
+        }
         let pixel, u, v, ox = 0, oy = 0, size = 512;
         if (order >= 3) {
-          const [id, x, y] = tileSample(ra, dec, order, 9, true);
-          const url = `${ROOT}/${order}/${id}/${this.frame}.png`;
-          if (!tiles.has(id) && tiles.size < 32) tiles.set(id, moving ? this.cache.get(url) : this.load(url, 28));
+          const [id, x, y] = sampleDirection(direction[0], direction[1], order, 9, true);
+          if (!tiles.has(id) && tiles.size < 32) {
+            const url = `${ROOT}/${order}/${id}/${this.frame}.png`;
+            tiles.set(id, moving ? this.cache.get(url) : this.load(url, 28));
+          }
           pixel = tiles.get(id);
           u = x; v = y;
           ready ||= Boolean(pixel);
         }
         if (!pixel) {
-          const [id, x, y] = tileSample(ra, dec, 3, 6, true);
+          const [id, x, y] = sampleDirection(direction[0], direction[1], 3, 6, true);
           pixel = atlas;
           size = 64;
           ox = id % cols * 64; oy = Math.floor(id / cols) * 64;

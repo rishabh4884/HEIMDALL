@@ -823,20 +823,52 @@ try {
       await shot("mobile-comparison-stars");
     } finally { await send("Emulation.clearDeviceMetricsOverride"); }
   });
-  await check("pan responsiveness (frame times while dragging)", async () => {
-    await send("Page.bringToFront");
-    await go("/?target=NASA-02");
-    await waitFor(`document.querySelector(".status-grid")`);
-    const stats = await evaluate(`const c = document.querySelector("#sky"), r = c.getBoundingClientRect(); const times = []; let last = performance.now();
-      let raf = true; const loop = (t) => { times.push(t - last); last = t; if (raf) requestAnimationFrame(loop); }; requestAnimationFrame(loop);
-      const ev = (t, x) => c.dispatchEvent(new PointerEvent(t, {clientX: r.left + x, clientY: r.top + r.height / 2, bubbles: true, pointerId: 3, button: 0}));
-      ev("pointerdown", 300);
-      for (let i = 0; i < 60; i++) { await new Promise(res => setTimeout(res, 16)); ev("pointermove", 300 + i * 4); }
-      ev("pointerup", 540); raf = false; times.sort((a, b) => a - b);
-      return { n: times.length, p50: times[Math.floor(times.length / 2)], p95: times[Math.floor(times.length * .95)], max: times[times.length - 1] };`);
-    assert(stats.n >= 2, "Chrome did not supply enough animation frames to measure panning");
-    return `frames ${stats.n}, p50 ${stats.p50.toFixed(1)} ms, p95 ${stats.p95.toFixed(1)} ms, max ${stats.max.toFixed(1)} ms`;
-  });
+  const panFields = [
+    ["Epsilon Indi B", "/?target=NASA-02"],
+    ["unnamed field at the RA seam", "/?ra=359.98&dec=28.4&span=0.4"],
+    ["unnamed southern field", "/?ra=71.733&dec=-71.862&span=1.7"],
+  ];
+  for (const [name, path] of panFields) {
+    await check(`pan responsiveness · ${name}`, async () => {
+      await send("Page.bringToFront");
+      await go(path);
+      await waitFor(`/DR1 mosaic|Plane unavailable/.test(document.querySelector("#image-status").textContent)`);
+      const stats = await evaluate(`const {SurveyImage} = await import("/hips.js");
+        const render = SurveyImage.prototype.render, rasters = [], frames = [];
+        SurveyImage.prototype.render = function(...args) {
+          const start = performance.now();
+          const result = render.apply(this, args);
+          rasters.push(performance.now() - start);
+          return result;
+        };
+        const canvas = document.querySelector("#sky"), box = canvas.getBoundingClientRect();
+        const pointer = (type, x) => canvas.dispatchEvent(new PointerEvent(type, {pointerId: 7, button: 0,
+          clientX: box.left + x, clientY: box.top + box.height / 2, bubbles: true}));
+        let prev;
+        try {
+          pointer("pointerdown", 300);
+          for (let i = 1; i <= 65; i++) {
+            const t = await new Promise(requestAnimationFrame);
+            if (prev != null) frames.push(t - prev);
+            prev = t;
+            pointer("pointermove", 300 + i * 2);
+          }
+        } finally {
+          pointer("pointerup", 430);
+          SurveyImage.prototype.render = render;
+        }
+        function summarize(samples) {
+          const sorted = samples.slice(5).sort((a, b) => a - b);
+          return {n: sorted.length, p50: sorted[Math.floor(sorted.length * .5)], p95: sorted[Math.floor(sorted.length * .95)]};
+        }
+        return {frame: summarize(frames), raster: summarize(rasters), image: document.querySelector("#image-status").textContent};`);
+      assert(stats.frame.n >= 50, "Too few animation frames to measure panning");
+      const hasMosaic = stats.image.includes("DR1 mosaic");
+      if (hasMosaic) assert(stats.raster.n >= 10, "Mosaic was visible but did not update during the drag");
+      const format = (s) => `p50 ${s.p50.toFixed(1)} ms, p95 ${s.p95.toFixed(1)} ms (${s.n} samples)`;
+      return `frames ${format(stats.frame)}; survey ${hasMosaic ? format(stats.raster) : stats.image}`;
+    });
+  }
 } catch (e) {
   if (e.message !== "__job_flow_done__") { results.push({ name: "harness", ok: false, error: e.message }); console.log("FAIL harness:", e.message); }
 } finally {
