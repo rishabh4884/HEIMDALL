@@ -26,9 +26,21 @@ An archive search can return images that touch only the edge of the search
 circle. HEIMDALL measures the signed distance from the predicted target to
 the nearest point on each reported spherical polygon, including its corners.
 For borderline images it propagates the track to the exposure time. The guard
-is 40 arcseconds plus three times the square root of the trace of the position
-covariance in square arcseconds. This is a sampling allowance, not a confidence
-interval for the archive geometry.
+includes 40 arcseconds for the stamp and another 40 for the polygon
+approximation, plus three times the square root of the trace of the position
+covariance in square arcseconds. This is a sampling allowance. It gives no
+statistical confidence level for the archive geometry.
+
+The second allowance follows an eight-field check of 288 delivered cutouts.
+Seven had reported margins below 120″. For `2026W01_1A_0568_3D4` the polygon
+put (71.733°, −71.862°) 50.8″ inside, yet the delivered WCS placed it only
+2.34 pixels (14.4″) from the last pixel edge. The cause of the discrepancy
+is unresolved. The extra margin defers that exposure and retains moderately
+negative margins as fallbacks. This small sample cannot bound all edge errors.
+The revised priority rule changed two of 48 selections in the southern
+field and six of 48 near the RA seam. All 96 returned images could be
+measured. The six remaining fields kept their original selections. A measured
+image may still fail the quality requirements for a particular analysis.
 
 Images farther outside than the guard do not spend an exposure slot. Those
 near the boundary are fallback choices after the main sample. Missing, invalid

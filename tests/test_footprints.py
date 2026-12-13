@@ -112,6 +112,18 @@ class ScreeningTests(unittest.TestCase):
         self.assertEqual(eligible_count({"n_timed_unique": 7}), 7)
         self.assertIsNone(eligible_count({}))
 
+    def test_distortion_allowance_defers_both_sides_without_discarding_observations(self):
+        # A southern field had 50.8 arcsec polygon clearance but only 14.4
+        # arcsec of delivered image. Avoid spending the first slot on it.
+        data = [obs(1, 50.8), obs(2, 200, t=60), obs(3, -50.8, t=90)]
+        picks, rule = select_observations(data, 1, 5.0, reference=self.ref)
+        self.assertEqual([p.obs_id for p in picks], ["o2"])
+        self.assertEqual(eligible_count(rule), 3)
+        check = rule["footprint_check"]
+        self.assertEqual(check["n_edge"], 2)
+        self.assertEqual(check["edge_arcsec"], check["stamp_arcsec"] + check["polygon_allowance_arcsec"])
+        self.assertEqual(check["n_selected_edge"], 0)
+
     def test_reference_is_propagated_and_uncertainty_keeps_borderline_rows(self):
         self.ref.pmra_mas_yr = 30000.0
         observed = [obs(1, -80, t=-4 * 365.25), obs(2, -80, t=4 * 365.25)]

@@ -7,10 +7,12 @@ from collections import Counter
 
 from ..engine.footprints import footprint_margin_deg, parse_polygon
 
-# Roughly half the nominal 11-pixel stamp plus a small allowance. This is a
-# priority rule, not a calibration of the accuracy of the archive footprint.
-EDGE_ARCSEC = 40.0
-METHOD = "spherical_footprint/1"
+# Allow for the stamp radius and separately for a polygon that approximates
+# a curved, distorted detector boundary. Neither calibrates WCS uncertainty.
+STAMP_ARCSEC = 40.0
+POLYGON_ALLOWANCE_ARCSEC = 40.0
+EDGE_ARCSEC = STAMP_ARCSEC + POLYGON_ALLOWANCE_ARCSEC
+METHOD = "spherical_footprint/2"
 
 
 def _uncertainty(position):
@@ -72,6 +74,8 @@ def assess_footprints(records, ref, base_time):
     return cases, {
         "method": METHOD,
         "edge_arcsec": EDGE_ARCSEC,
+        "stamp_arcsec": STAMP_ARCSEC,
+        "polygon_allowance_arcsec": POLYGON_ALLOWANCE_ARCSEC,
         "n_interior": counts["INTERIOR"],
         "n_unknown": counts["UNKNOWN"],
         "n_edge": counts["EDGE"],
