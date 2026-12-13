@@ -12,7 +12,7 @@ Calibration and contamination are handled with the target's own field:
 - saturation/non-linearity flags, neighbour contamination, pipeline-version mixing and single-detector coverage
   are reported as caveats that downgrade the verdict instead of being silently ignored.
 
-Measurements below 3 sigma are reported as censored upper limits and are not used in chi2 tests.
+Measurements below 3 sigma with stable image fits yield formal upper limits and are not used in chi2 tests.
 No period is ever fitted: ``period_assessment`` states the sampling requirement and why it fails or passes.
 """
 
@@ -27,11 +27,12 @@ from ..engine.config import EngineConfig
 from ..engine.spectral import assemble_spectrum, compare_point_sets
 from ..engine.temporal import ComparableSeries, SeriesPoint, VariabilityResult, build_epochs, build_series
 from .control_series import (DETECT_SIGMA, MIN_SNR, RANK_LIMIT, compare_field, finite, rank_reference)
+from .flux_checks import hold_reasons, image_checks
 
 MIN_EPOCHS_FOR_TREND = 3
 MIN_EPOCHS_FOR_PERIOD = 6  # and a baseline of at least two cycles of any candidate period
 CONTAMINATION_RATIO_LIMIT = 0.1
-METHOD_VERSION = "1.4.0-provisional"
+METHOD_VERSION = "1.5.0-provisional"
 
 
 def _point(m: dict, epoch_of: dict[str, int], duplicate=False) -> tuple[SeriesPoint, dict | None]:
@@ -58,6 +59,11 @@ def _point(m: dict, epoch_of: dict[str, int], duplicate=False) -> tuple[SeriesPo
     if not m.get("detector") or not m.get("release"):
         usable = False
         reasons.append("UNKNOWN_DETECTOR_OR_RELEASE")
+    if usable:
+        held = hold_reasons(m, snr)
+        if held:
+            usable = False
+            reasons.extend(held)
     limit = None
     if usable and snr is not None and snr < MIN_SNR:
         limit = {"obs_id": m["obs_id"], "mjd": m["mjd"], "wavelength_um": wl, "upper_limit_3sigma_ujy": max(f["flux_ujy"], 0.0) + 3.0 * f["flux_sigma_ujy"],
@@ -203,6 +209,11 @@ def analyse_variability(measurements: list[dict], cfg: EngineConfig, *, extra_ca
     spectrum = assemble_spectrum("target", [p for p in tgt_scaled if p.usable])
     # Caveats.
     caveats = list(extra_caveats or [])
+    checks = image_checks(meas)
+    if checks["n_withheld"]:
+        caveats.append(f"{checks['n_withheld']} forced fits failed image checks and were withheld from limits and variability tests. Inspect their signed fluxes and residuals.")
+    if any(row["flags"] and not row["held"] for row in checks["rows"]):
+        caveats.append("Some retained fits show sensitivity to individual pixels, background or the source model. Formal errors may understate the uncertainty.")
     if any(m.get("saturation_risk") for m in meas):
         caveats.append(f"{sum(1 for m in meas if m.get('saturation_risk'))} of {len(meas)} measured images have saturation/non-linearity flags in the PSF footprint (excluded from tests)")
     heavy = [(m["obs_id"], c) for m in meas for c in m.get("contamination", []) if c.get("optical_flux_ratio_to_target", 0) >= CONTAMINATION_RATIO_LIMIT]
@@ -242,7 +253,7 @@ def analyse_variability(measurements: list[dict], cfg: EngineConfig, *, extra_ca
             "thresholds": {"detect_sigma": DETECT_SIGMA, "reference_rank_limit": RANK_LIMIT, "min_snr": MIN_SNR},
             "n_images": len(measurements), "n_measured": len(meas), "n_points_usable": sum(p.usable for p in pts), "n_upper_limits": len(limits),
             "n_epochs": len(epochs), "epochs": [{"index": e.index, "mjd_start": e.mjd_start, "mjd_end": e.mjd_end, "n": e.n_observations} for e in epochs],
-            "baseline_days": baseline, "series": series_out, "upper_limits": limits, "epoch_comparisons": comps, "spectrum": {
+            "image_checks": checks, "baseline_days": baseline, "series": series_out, "upper_limits": limits, "epoch_comparisons": comps, "spectrum": {
                 "coverage": spectrum.coverage, "band_means": spectrum.band_means, "slope": spectrum.slope, "notes": spectrum.notes},
             "control_reference": {"scope": "VERDICT_SERIES_ONLY", "error_model": reference.get("error_model", {}),
                                   "n_control_series_completed": reference.get("matched_stars", 0),

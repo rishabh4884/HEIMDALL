@@ -41,6 +41,19 @@ def evidence_paths(result: dict) -> list[dict]:
             f"{len(sat)} of {len(measured)} measured images have saturation or non-linearity flags{detectors}.",
             "Check the flagged pixels near the source. Try a less affected detector before adding visits at this wavelength.",
             "observation", "Inspect a flagged exposure", sat[0].get("obs_id"))
+    checks = var.get("image_checks") or {}
+    flagged = [x for x in checks.get("rows") or [] if x.get("held") and x.get("reasons")]
+    if flagged:
+        first = flagged[0]
+        reading = f" S/N {first['snr']:.1f}"
+        if first.get("scene_snr") is not None:
+            reading += f" changes to {first['scene_snr']:.1f} in the local fit."
+        else:
+            reading += " in the original fit."
+        add("flux_quality", "Check the withheld brightness readings", first["reasons"][0] + reading,
+            "Compare the measured pixels with the sky and source model. Check the nearby positions for a common offset."
+            if first.get("scene_snr") is not None else "Check this image for neighbouring light and masking before repeating the fit.",
+            "observation", "Inspect the most affected exposure", first["obs_id"])
     if field.get("status") in ("FAILED", "OFFLINE_NOT_CACHED"):
         add("catalogue", "Field-star check missing", "The Gaia field query did not return a usable catalogue.",
             "Registration and contamination remain uncertain. Check the catalogue response before attributing changes to the target.",

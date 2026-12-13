@@ -197,6 +197,18 @@ def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict, 
         ids["caveats"] = ev.add("caveats", "; ".join(var["caveats"]), origin="INFERRED", group="quality")
     detected = v in ("VARIABILITY_DETECTED", "VARIABILITY_DETECTED_WITH_CAVEATS")
     hyps = []
+    held = [r for r in (var.get("image_checks") or {}).get("rows") or [] if r.get("held")]
+    if held:
+        item = held[0]
+        ids["image_check"] = ev.add("local_image_check",
+            f"{len(held)} readings were withheld from flux tests. {item['obs_id']} · {item['reasons'][0]}",
+            value=len(held), unit="images", origin="INFERRED", group="forced_photometry", source="targets.flux_checks")
+        hyps.append(_hyp(target, "image_model_effect", "Background or neighbouring light", "CANNOT_EXCLUDE",
+            "The image checks failed on some exposures. A change in the sky level or nearby light could affect the measurement.",
+            support=[ids["image_check"]], tests_run=["Signed flux quality checks"] +
+            (["Fixed-position fit with a tilted sky plane"] if item.get("scene_snr") is not None else []),
+            limitations=["Both flux estimates use the same pixels. The checks cannot identify a physical cause."],
+            next_step=f"Inspect {item['obs_id']} and compare another visit at a matching wavelength."))
     if v == "NOT_ASSESSABLE":
         hyps.append(_hyp(target, insufficient_slug, "Flux measurement limits", "SUPPORTED", var.get("verdict_reason", ""),
                          tests_unavailable=[("constant-flux chi2 per comparable series", var.get("verdict_reason", ""))],

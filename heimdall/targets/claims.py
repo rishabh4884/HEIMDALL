@@ -24,9 +24,10 @@ from .neighbours import gaia_only_blend_exclusion
 from .evidence_paths import evidence_paths
 from .control_series import rank_supported, verdict_series
 from .motion import legacy_coordinate_fit
+from .flux_checks import supported_limits
 
 CLAIMS_SCHEMA = "heimdall.claims/1.0"
-CLAIMS_METHOD_VERSION = "1.6.0"  # Matched-star rank gate, motion diagnostics and observed alternatives.
+CLAIMS_METHOD_VERSION = "1.7.0"  # Withhold unstable image limits.
 
 # What each analysis verdict may claim. Strength order (strongest first) is used for downgrades.
 MOTION_CLAIMS = {
@@ -311,10 +312,10 @@ def _measurement_claims(result: dict, base: dict) -> list[dict]:
                        dependency=(True, "one measurement per image"))
         out.append(_finalise(claim, checks))
     var = (result.get("analyses") or {}).get("variability") or {}
-    lims = var.get("upper_limits") or []
+    lims = supported_limits(result)
     if lims:
         claim = base | {"analysis": "upper_limits", "claim_type": "UPPER_LIMIT",
-                        "statement": f"{len(lims)} image(s) give 3-sigma upper limits (flux below the 3-sigma threshold); a limit is not zero flux.",
+                        "statement": f"{len(lims)} images give formal 3σ brightness limits under the recorded image and noise assumptions." if len(lims) > 1 else "One image gives a formal 3σ brightness limit under the recorded image and noise assumptions.",
                         "values": [{"name": "upper_limit_3sigma", "obs_id": u["obs_id"], "value": u["upper_limit_3sigma_ujy"], "unit": "microJansky",
                                     "measured": u.get("measured_flux_ujy"), "sigma": u.get("sigma_ujy"), "origin": "MEASURED"} for u in lims],
                         "method": {"id": "censoring", "version": var.get("method_version")},
@@ -364,7 +365,7 @@ def reading(head: dict | None, result: dict) -> dict | None:
         var = (result.get("analyses") or {}).get("variability") or {}
         curve = var.get("light_curve") or []
         usable = [p for p in curve if p.get("usable") and _finite_positive(p.get("wavelength_um"))]
-        upper = (var.get("upper_limits") or [])
+        upper = supported_limits(result)
         if usable:
             waves = [p["wavelength_um"] for p in usable]
             span = f"{min(waves):.3f}–{max(waves):.3f} µm" if min(waves) != max(waves) else f"{min(waves):.3f} µm"

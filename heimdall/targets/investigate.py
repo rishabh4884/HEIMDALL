@@ -47,7 +47,7 @@ from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.3.0-provisional"
+TARGET_METHODS_VERSION = "targets-1.4.0-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 
@@ -198,8 +198,18 @@ def _wise_reference_flux(ref: ReferenceAstrometry) -> dict | None:
 
 
 def _detectability(measurements: list[dict], wise: dict | None) -> dict:
-    sig = [(m["wavelength_um"], m["forced"]["flux_sigma_ujy"], m["forced"].get("snr"), m["forced"].get("flux_ujy")) for m in measurements
-           if m["status"] == "MEASURED" and m.get("forced") and m["forced"].get("flux_sigma_ujy")]
+    from .control_series import finite
+    from .flux_checks import hold_reasons
+
+    sig = []
+    for m in measurements:
+        f = m.get("forced") or {}
+        flux, sigma = f.get("flux_ujy"), f.get("flux_sigma_ujy")
+        if (m["status"] != "MEASURED" or m.get("saturation_risk") or f.get("status") != "MEASURED"
+                or not finite(flux) or not finite(sigma) or sigma <= 0 or not finite(flux / sigma)
+                or hold_reasons(m, flux / sigma)):
+            continue
+        sig.append((f.get("wavelength_um"), sigma, flux / sigma, flux))
     out: dict = {"n_forced_measurements": len(sig), "state": "MEASURED_LOCAL_NOISE" if sig else "NOT_ASSESSABLE"}
     if sig:
         snr = [s[2] for s in sig if s[2] is not None]
@@ -447,7 +457,6 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
                                                        magnitudes={"W1_vega": ctx["catwise_context"].get("w1_vega"), "W2_vega": ctx["catwise_context"].get("w2_vega")}))
     ctx["wise_reference_flux"] = wise
     result["context"] = ctx
-    result["detectability"] = _detectability(measurements, wise)
     # 7. analyses ------------------------------------------------------------------------------
     note("analysing")
     primary = analyse_record(result, spec, ref, config)
@@ -471,6 +480,7 @@ def analyse_record(result: dict, spec: TargetSpec, ref: ReferenceAstrometry, con
     """Apply the same analysis and reasoning to fresh or frozen measurements."""
     measurements = result["measurements"]
     ctx = result.get("context") or {}
+    result["detectability"] = _detectability(measurements, ctx.get("wise_reference_flux"))
     analyses = {"motion": analyse_motion(measurements, ref, config.association.registration_floor_arcsec,
                                          epoch_gap_days=config.temporal.epoch_gap_days),
                 "variability": analyse_variability(measurements, config,

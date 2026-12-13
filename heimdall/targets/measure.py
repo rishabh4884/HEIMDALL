@@ -26,6 +26,7 @@ from scipy.spatial import cKDTree
 from ..context.gaia import Star
 from ..engine.config import EngineConfig
 from ..engine.detection import (ForcedMeasurement, ImageAnalysis, _record, fit_psf, forced_photometry, prepare)
+from ..engine.scene import scene_check
 from ..engine.skygeom import angular_separation_deg, offsets_arcsec, unit_vector
 from ..engine.stats import mad_std
 from ..ingest.spherex import SpectralImage
@@ -180,6 +181,7 @@ class ImageMeasurement:
     flags: list[str] = field(default_factory=list)
     saturation_risk: bool = False
     contamination: list[dict] = field(default_factory=list)
+    local_scene: dict | None = None
     wavelength_um: float | None = None
     bandwidth_um: float | None = None
     pixel_scale_arcsec: float | None = None
@@ -192,15 +194,22 @@ class ImageMeasurement:
 def contamination(stars: list[Star], target: ReferenceAstrometry, mjd: float, stamp_arcsec: float, g_target: float | None) -> list[dict]:
     """Gaia stars inside the PSF stamp. Flux ratios use G only as a rough optical proxy and are labelled as such."""
     ex = target.at_mjd(mjd)
+    target_source = gaia_id(target.source_id) if target.catalogue == "Gaia DR3" else ""
     out = []
     for s in stars:
-        if s.source_id in str(target.source_id):
+        if gaia_id(s.source_id) == target_source:
             continue
         ra, dec, _ = s.at_epoch(mjd)
         sep = float(angular_separation_deg(ra, dec, ex.ra_deg, ex.dec_deg)) * 3600.0
-        if sep <= stamp_arcsec and s.g_mag is not None:
-            item = {"gaia_source_id": s.source_id, "separation_arcsec": sep, "g_mag": s.g_mag}
-            if g_target is not None:
+        if sep <= stamp_arcsec + 5.:
+            # Project only the local candidates through the same epoch and parallax model as the target.
+            pos = reference_from_star(s).at_mjd(mjd)
+            sep = float(angular_separation_deg(pos.ra_deg, pos.dec_deg, ex.ra_deg, ex.dec_deg)) * 3600.
+            if sep > stamp_arcsec:
+                continue
+            item = {"gaia_source_id": s.source_id, "separation_arcsec": sep, "g_mag": s.g_mag,
+                    "ra_deg": pos.ra_deg, "dec_deg": pos.dec_deg}
+            if g_target is not None and s.g_mag is not None:
                 item["optical_flux_ratio_to_target"] = float(10 ** (-0.4 * (s.g_mag - g_target)))
                 item["note"] = "G-band ratio is an optical proxy; the SPHEREx ratio depends on colour"
             out.append(item)
@@ -256,6 +265,7 @@ def measure_image(img: SpectralImage, target: ReferenceAstrometry, controls: lis
     reg = registration_shift(offsets, floor)
     out = ImageMeasurement(status="MEASURED", reasons=reasons, expected=expected, forced=asdict(forced), registration=reg,
                            controls=[asdict(o) for o in offsets], control_fluxes=control_fluxes, flags=flags, saturation_risk=sat, contamination=cont,
+                           local_scene=scene_check(an, forced, cont, cfg, saturated=sat, saturation_flags=SATURATION_FLAGS),
                            wavelength_um=forced.wavelength_um, bandwidth_um=forced.bandwidth_um, **base)
     if cen is not None:
         out.centroid = cen.to_dict()
