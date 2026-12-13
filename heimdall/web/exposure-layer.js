@@ -2,6 +2,7 @@
 import { imageTransform, imagePixel } from "./image-mesh.js";
 import { finite, list, number, productFor } from "./records.js";
 import { formatEpoch } from "./timeline.js";
+import { sceneColor } from "./scene-view.js";
 
 const bytes = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
 
@@ -65,11 +66,43 @@ export function cropKey(row) {
   return [row.sha256,row.obs_id,row.synthetic,row.detector,...centre].join("|");
 }
 
+// A saved model is defined only on its fitted native pixels. No warping,
+// extrapolation or normalization to the surrounding survey mosaic.
+export function scenePatch(layer,measurement,kind) {
+  const stamp=measurement?.local_scene?.stamp;
+  const key={observed:"data_mjy_sr",model:"fitted_mjy_sr",residual:"residual_sigma"}[kind];
+  if (!stamp || !key || !layer || measurement.product_checksum!==layer.sha256 ||
+      measurement.obs_id!==layer.obs_id || !Number.isInteger(stamp.size) || stamp.size<1 || stamp.size>63) return null;
+  const {size:n,left,bottom}=stamp, u=left-layer.left,v=bottom-layer.bottom;
+  if (![left,bottom].every(Number.isInteger) || u<0 || v<0 || u+n>layer.width || v+n>layer.height) return null;
+  const planes=[stamp.data_mjy_sr,stamp.fitted_mjy_sr,stamp.residual_sigma];
+  if (!planes.every(p=>Array.isArray(p) && p.length===n*n && p.every(value=>value===null || finite(value)))) return null;
+  const scale=kind==="residual"?5:Math.max(1e-8,...planes[0].concat(planes[1]).filter(finite).map(Math.abs));
+  const values=stamp[key].map((value,k)=>layer.mask[(v+Math.floor(k/n))*layer.width+u+k%n] || !finite(stamp.data_mjy_sr[k]) ? null : value);
+  return {kind,n,u,v,scale,values,stamp};
+}
+
+function patchCanvas(patch) {
+  const canvas=document.createElement("canvas");
+  canvas.width=canvas.height=patch.n*4;
+  const ctx=canvas.getContext("2d");
+  patch.values.forEach((value,i)=>{
+    const x=i%patch.n*4, y=Math.floor(i/patch.n)*4;
+    ctx.fillStyle=sceneColor(value,patch.scale,patch.kind==="residual");
+    ctx.fillRect(x,y,4,4);
+    if (!finite(value)) {
+      ctx.fillStyle="#51576c";
+      for (let j=0;j<4;j++) ctx.fillRect(x+j,y+j,1,1);
+    }
+  });
+  return canvas;
+}
+
 export function nativeLayer({sky,client,state,matches,root,inspect}) {
   const by = name => root.querySelector(`[data-native="${name}"]`);
   const cache=new Map();
   let record=null,row=null,key=null,layer=null,transform=null,picture=null,held=null,mark=false,mode="image",probe=null;
-  let failure="",stamp="",ticket=0,ready=Promise.resolve();
+  let failure="",stamp="",ticket=0,ready=Promise.resolve(),patch=null;
   function status(message) {
     if (by("state").textContent!==message) by("state").textContent=message;
   }
@@ -114,7 +147,8 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
     const next=currentExposure(state,matches);
     const nextKey=next ? version+"|"+cropKey(next) : null;
     if (key===nextKey && !force) return;
-    key=nextKey; row=next; layer=null; failure=""; probe=null;
+    key=nextKey; row=next; layer=null; failure=""; probe=null; patch=null;
+    delete root.dataset.patch;
     const job=++ticket;
     repaint();
     ready=Promise.resolve();
@@ -148,6 +182,27 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
     }
     probe={x,y}; sky.requestDraw();
   }
+  function overlay(obs,kind) {
+    patch=null;
+    probe=null;
+    delete root.dataset.patch;
+    if (kind && obs===row?.obs_id && mode==="image") {
+      const m=list(state.doc?.measurements).find(m=>m.obs_id===obs);
+      patch=scenePatch(layer,m,kind);
+      if (patch) {
+        patch.bitmap=patchCanvas(patch);
+        root.dataset.patch=kind;
+      }
+    }
+    by("readout").textContent="";
+    sky.requestDraw();
+    return patch;
+  }
+  function screenPixel(obs,x,y) {
+    if (!layer || mode!=="image" || !transform?.aligned || obs!==row?.obs_id) return null;
+    const u=x-layer.left+.5,v=y-layer.bottom+.5;
+    return u>=0 && v>=0 && u<=layer.width && v<=layer.height ? transform.pxToSky(u,v) : null;
+  }
   root.addEventListener("click",e=>{
     const name=e.target.closest("button")?.dataset.native;
     if (["image","mosaic"].includes(name)) choose(name);
@@ -165,7 +220,11 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
   sky.canvas.addEventListener("pointermove",e=>{
     if (!layer || !transform?.aligned || sky.drag) return;
     const p=imagePixel(layer,transform,...sky.pixel(e));
-    by("readout").textContent=p ? `x ${p.x}  y ${p.y} · FITS ${p.mask===2?"missing":number(p.value,5)+" MJy/sr"+(p.mask===1?" · masked":"")}` : "";
+    const u=p && patch ? p.x-patch.stamp.left : -1,v=p && patch ? p.y-patch.stamp.bottom : -1;
+    if (patch && u>=0 && v>=0 && u<patch.n && v<patch.n) {
+      const value=patch.values[v*patch.n+u];
+      by("readout").textContent=`x ${p.x}  y ${p.y} · ${patch.kind} ${finite(value)?number(value,5)+(patch.kind==="residual"?"σ":" MJy/sr"):"excluded"}`;
+    } else by("readout").textContent=p ? `x ${p.x}  y ${p.y} · FITS ${p.mask===2?"missing":number(p.value,5)+" MJy/sr"+(p.mask===1?" · masked":"")}` : "";
   });
   sky.canvas.addEventListener("pointerleave",()=>{by("readout").textContent="";});
   sky.exposureLayer=(map,g)=>{
@@ -184,6 +243,12 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
     ctx.transform(...transform.matrix);
     ctx.imageSmoothingEnabled=false;
     ctx.drawImage(picture,0,0);
+    if (patch) {
+      ctx.drawImage(patch.bitmap,patch.u,patch.v,patch.n,patch.n);
+      ctx.strokeStyle="#9cbaff";
+      ctx.lineWidth=1/Math.max(.001,Math.hypot(transform.matrix[0],transform.matrix[1]));
+      ctx.strokeRect(patch.u,patch.v,patch.n,patch.n);
+    }
     ctx.restore();
     const corners=[[0,0],[layer.width,0],[layer.width,layer.height],[0,layer.height]].map(p=>transform.pxToSky(...p));
     ctx.save(); ctx.strokeStyle="#a9b6f7aa"; ctx.lineWidth=1;
@@ -198,9 +263,9 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
       ctx.closePath();ctx.stroke();ctx.restore();
     }
     root.dataset.aligned=row.obs_id;
-    status(stamp + (layer.cropped?" · crop":""));
+    status(stamp + (layer.cropped?" · crop":"")+(patch?` · ${patch.kind} ${patch.n}×${patch.n} inset`:""));
     by("lock").title=`${held?"Fixed range":"Per-image range"} ${number(scale[0],4)} – ${number(scale[2],4)} MJy/sr. Display only. Sampled alignment error ≤ ${number(transform.maxError,4)} px.`;
   };
-  return {sync,point,preload,ready:()=>ready, current:()=>row?.obs_id, image:()=>choose("image"),
+  return {sync,point,overlay,screenPixel,preload,ready:()=>ready, current:()=>row?.obs_id, image:()=>choose("image"),
     mosaic() { if (row) choose("mosaic"); }};
 }

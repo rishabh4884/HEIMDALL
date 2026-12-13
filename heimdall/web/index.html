@@ -95,6 +95,20 @@
             <p data-native="state"></p><p data-native="readout"></p>
           </section>
           <section id="repeat-focus" aria-label="Matched visit inspection" hidden></section>
+          <div id="dive-cue" role="status" hidden><span></span><small></small></div>
+          <div id="dive-pointer" hidden aria-hidden="true"><svg><line/></svg><i></i><span></span></div>
+          <section id="dive-trace" aria-label="Deep Dive evidence trace" hidden>
+            <header><b>Deep Dive</b><small data-trace="source"></small><output data-trace="count"></output>
+              <button type="button" data-trace="close" aria-label="Exit trace and restore previous view">Return ↩</button></header>
+            <div class="trace-controls">
+              <button type="button" data-trace="prev" aria-label="Previous evidence step">←</button>
+              <button type="button" data-trace="run" aria-pressed="false">Play</button>
+              <button type="button" data-trace="next" aria-label="Next evidence step">→</button>
+              <div data-stops role="group" aria-label="Evidence steps"></div>
+            </div>
+            <div class="trace-unit"><strong data-trace="unit"></strong><button class="text-button" type="button" data-trace="go" hidden></button></div>
+            <p data-trace="step" aria-live="polite"></p>
+          </section>
           <button id="finding-anchor" type="button" hidden></button>
           <div id="comparison-stars" aria-label="Comparison star positions" role="group" hidden></div>
           <section id="finding-readout" aria-label="Active review finding" hidden>
@@ -105,6 +119,7 @@
               <button type="button" id="frame-controls" class="text-button" hidden>Frame target and stars</button>
             </div>
             <div class="finding-actions">
+              <button type="button" id="finding-trace" class="text-button" hidden>Trace evidence</button>
               <button type="button" id="finding-evidence" class="text-button">Inspect evidence</button>
               <button class="text-button" type="button" id="finding-report" hidden>Review report</button>
               <button type="button" id="finding-image" class="text-button" data-action="preview" hidden>View exposure image</button>
@@ -182,11 +197,12 @@
         <button type="button" class="close-panel" aria-label="Close panel">×</button>
         <h2 id="dive-title">Deep Dive</h2><p id="dive-subject"></p>
         <p class="compact">Drop a finding on the sky, or select it to open its evidence.</p>
+        <section aria-labelledby="auto-review-title"><h3 id="auto-review-title">Automatic inspection</h3><div id="auto-review"></div></section>
+        <section id="repeat-reviews" hidden><h3>Across visits</h3><div id="dive-repeats"></div></section>
         <h3>Flagged for review</h3>
         <div id="dive-findings"></div>
         <div class="dive-tools"><button id="dive-analysis" type="button" class="text-button">Inspect analysis and hypotheses</button>
           <button id="dive-sensitivity" type="button" class="text-button">Cadence sensitivity</button></div>
-        <section aria-labelledby="auto-review-title"><h3 id="auto-review-title">Automatic inspection</h3><div id="auto-review"></div></section>
         <section aria-labelledby="request-review-title"><h3 id="request-review-title">Requested reviews</h3>
           <form id="request-review"><label>Inspect <select name="scope"><option value="full">Image fits and motion sampling</option><option value="image_fit">Image fits</option><option value="motion_sampling">Motion sampling</option></select></label>
           <button class="quiet" type="submit">Run review</button></form>

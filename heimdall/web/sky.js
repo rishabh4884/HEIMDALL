@@ -91,16 +91,16 @@ export class SkyMap {
     });
   }
 
-  geometry() {
+  geometry(view=this.view) {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    const all = this.view.span === 360;
+    const all = view.span === 360;
     const left = 10, right = w - 10;
     const fit = atlasRadii(right - left, h - 42);
-    const rx = fit.rx * 360 / this.view.span, ry = rx / 2;
+    const rx = fit.rx * 360 / view.span, ry = rx / 2;
     const sx = rx * RAD / (2 * Math.SQRT2), sy = sx;
-    const [center, tilt] = all ? [0, 0] : equatorialToGalactic(this.view.ra, this.view.dec);
-    const amount = 1 - (this.view.span / 360) ** 3;
+    const [center, tilt] = all ? [0, 0] : equatorialToGalactic(view.ra, view.dec);
+    const amount = 1 - (view.span / 360) ** 3;
     return { w, h, sx, sy, left, right, top: 12, bottom: h - 30, cx: (left + right) / 2, cy: (h - 18) / 2, all, rx, ry, center, tilt, amount };
   }
 

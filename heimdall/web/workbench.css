@@ -514,14 +514,6 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 :is(.comparison-choices button,.control-point)[aria-pressed=true] { background: var(--accent); color: var(--paper); }
 #comparison-info { margin: 4px 0; font-size: .77rem; line-height: 1.4; overflow-wrap: anywhere; }
 #finding-readout:has(#comparison-readout:not([hidden])) { max-height: 45%; overflow-y: auto; }
-@media (max-width: 600px) and (min-height: 550px) {
-  .workspace[data-panel=none]:has(#finding-readout:not([hidden])) .map-tools {
-    top: 74px; left: 6px; right: 6px; transform: none; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px;
-  }
-  .workspace[data-panel=none]:has(#finding-readout:not([hidden])) .map-tools .quiet {
-    width: 100%; padding-inline: 3px; justify-content: center; font-size: .73rem; border-radius: 4px;
-  }
-}
 .sampling-diagram figcaption { font-size: .78rem; color: var(--muted); }
 
 /* The chart, sky and linked window share the selected catalogue visit. */
@@ -924,4 +916,91 @@ body.pair-window main { margin: 0 auto; max-width: 1700px; padding: 6px clamp(10
   .pair-read small { font-size:.71rem; }
   .pair-settings { column-gap:9px; }
   .pair-inspect details { font-size:.82rem; }
+}
+
+/* The review pointer follows the evidence. It never captures a sky gesture. */
+#dive-cue, #dive-pointer { position:absolute; pointer-events:none; user-select:none; z-index:3; }
+#dive-cue { top:16%; left:50%; transform:translateX(-50%); padding:6px 14px; border-radius:5px; background:#161926;
+  color:var(--ink); display:flex; align-items:baseline; gap:10px; box-shadow:0 3px 20px #0007; }
+#dive-cue span { font-weight:650; }
+#dive-cue small { color:var(--track); font:.8rem var(--mono); }
+#dive-pointer { inset:0; overflow:hidden; }
+#dive-pointer svg { position:absolute; width:100%; height:100%; inset:0; }
+#dive-pointer line { stroke:var(--track); stroke-width:1; stroke-dasharray:3 5; filter:drop-shadow(0 1px 1px #070711); }
+#dive-pointer i, #dive-pointer span { position:absolute; left:var(--x); top:var(--y); }
+#dive-pointer i { width:26px; height:26px; margin:-13px; border:1.5px solid #baa7ff; border-radius:50%; box-shadow:0 0 0 1px #161126bb; }
+#dive-pointer i::after { content:""; position:absolute; width:5px; height:5px; left:10px; top:10px; border-radius:50%; background:#d2c9ff; box-shadow:0 0 0 1px #161126; }
+#dive-pointer span { margin:16px 0 0 14px; padding:4px 8px; color:#eeeaff; background:#25243d; border-radius:4px;
+  font-size:.78rem; font-weight:610; line-height:1.35; max-width:min(200px,60vw); box-shadow:0 2px 12px #0505106b; }
+#dive-pointer[data-flip=true] span { left:auto; right:calc(100% - var(--x) + 14px); margin-left:0; }
+#dive-trace { position:absolute; z-index:3; left:50%; bottom:94px; transform:translateX(-50%); background:#141722; padding:10px 13px;
+  width:min(730px,calc(100% - 32px)); border-radius:7px; box-shadow:0 6px 26px #0009; color:var(--ink); font-size:.85rem; }
+#dive-trace header, .trace-controls, .trace-unit, [data-stops] { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+#dive-trace header { gap:4px 12px; margin-bottom:5px; }
+#dive-trace header small, [data-trace=count] { color:var(--muted); font:.77rem var(--mono); overflow-wrap:anywhere; }
+#dive-trace header b { font-size:.98rem; }
+#dive-trace header output { margin-left:auto; }
+#dive-trace button { min-height:29px; padding:3px 9px; font-weight:580; font-size:.82rem; border-radius:4px; }
+#dive-trace :is(button:focus-visible,button:hover) { background:#2d3045; }
+#dive-trace [data-trace=run] { min-width:64px; background:#2d3045; }
+#dive-trace [data-trace=run][aria-pressed=true] { color:var(--accent); }
+#dive-trace [data-trace=close] { color:var(--point); }
+.trace-controls button { color:var(--muted); }
+.trace-controls { gap:3px; }
+[data-stops] { gap:2px; }
+#dive-trace button[aria-current=true] { color:#e8e9ff; background:#343754; }
+#dive-trace button[aria-current=true][data-kind=residual] { background:#3f3055; color:#efe1ff; }
+.trace-unit { justify-content:space-between; min-height:31px; margin-top:2px; }
+.trace-unit strong { font:.78rem var(--mono); color:var(--point); }
+#dive-trace p { font-size:.86rem; color:#d4d6e5; line-height:1.45; overflow-wrap:anywhere; }
+#finding-trace { font-weight:700; }
+/* Reserve the inspection row before the asynchronous review arrives. Otherwise
+   it moves the finding under a user's pointer just as a drag starts. */
+#auto-review[data-reserve=true] { min-block-size:10rem; display:flow-root; }
+#auto-review[aria-busy=true]::after {
+  content:""; display:block; height:3.5rem; margin-top:10px;
+  background:linear-gradient(#222638,#222638) no-repeat left top/84% 7px,
+             linear-gradient(#212535,#212535) no-repeat left 18px/70% 7px,
+             linear-gradient(#1c2031,#1c2031) no-repeat left 36px/40% 7px;
+}
+#auto-review .dive-item button { background:#20243a; }
+#auto-review .dive-item button:hover { background:#2d324b; }
+@keyframes dive-cue { 0% { opacity:0; transform:translate(-50%,-8px); } 12%,80% { opacity:1; transform:translate(-50%,0); } 100% { opacity:0; transform:translate(-50%,0); } }
+@media (prefers-reduced-motion:no-preference) {
+  #dive-cue { animation:dive-cue 1.7s ease-out forwards; }
+  #dive-trace button { transition:color 140ms ease,background-color 140ms ease; }
+}
+@media (max-width:760px) {
+  #dive-cue { top:63%; }
+  #dive-trace { width:calc(100% - 12px); bottom:84px; padding:7px 10px; max-height:38dvh; overflow:auto; }
+  #dive-trace button { padding:4px 6px; }
+  #dive-trace header { gap:6px; }
+  #dive-trace header small { order:3; flex-basis:100%; }
+  .trace-controls { justify-content:center; }
+  [data-stops] { justify-content:center; flex-basis:100%; }
+  .trace-unit { margin:3px 0; }
+}
+@media (max-width:760px) and (min-height:551px) {
+  .workspace[data-panel=none]:has(:is(#finding-readout,#native-layer,#dive-trace):not([hidden])) .map-tools {
+    top:90px; left:5px; transform:none; gap:3px;
+  }
+  .workspace[data-panel=none]:has(:is(#finding-readout,#native-layer,#dive-trace):not([hidden])) .map-tools .quiet {
+    font-size:0; padding:6px; gap:0; min-height:32px; min-width:32px; justify-content:center;
+  }
+  #native-layer { left:42px; max-width:calc(100% - 48px); min-width:0; }
+  .native-options button { padding-inline:5px; }
+  .map-footer { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:1px 6px; width:100%; }
+  #selection-summary { grid-row:2; grid-column:1/-1; overflow-x:auto; white-space:nowrap; scrollbar-width:none; }
+  .instrument-dock { bottom:44px; }
+  .map-zoom { bottom:44px; display:flex; }
+  #dive-trace { bottom:94px; }
+  #finding-readout { bottom:94px; }
+}
+@media (max-width:349px) {
+  .instrument-dock button { padding-inline:4px; }
+  .map-zoom { right:5px; }
+  .map-zoom button { width:29px; }
+}
+@media (max-height:550px) {
+  #dive-trace { left:auto; transform:none; right:8px; bottom:40px; width:min(360px,44%); max-height:67dvh; overflow:auto; }
 }

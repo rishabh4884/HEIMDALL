@@ -44,7 +44,7 @@ function pixelDescription(stamp,index) {
   return finite(p.data) ? `${coords} · ${number(p.data,5)} / ${number(p.fitted,5)} MJy/sr · ${number(p.residual)}σ` : `${coords} · excluded from fit`;
 }
 
-function color(value, scale, residual) {
+export function sceneColor(value, scale, residual) {
   if (!finite(value)) return "#323441";
   const t = Math.min(1, residual ? Math.abs(value)/scale : Math.asinh(10*Math.abs(value)/scale)/Math.asinh(10));
   const tone = value < 0 ? [174,126,245] : residual ? [117,207,255] : [233,243,255];
@@ -55,7 +55,7 @@ function stampPanel(stamp, [type,name], scale, focus) {
   const residual = type === "residual_sigma", n = stamp.size;
   const cells = stamp[type].map((v,i) => {
     const x = i%n, y = n-1-Math.floor(i/n);
-    return `<rect x="${x}" y="${y}" width="1" height="1" fill="${color(v,residual?5:scale,residual)}"/>` +
+    return `<rect x="${x}" y="${y}" width="1" height="1" fill="${sceneColor(v,residual?5:scale,residual)}"/>` +
       (finite(v) ? "" : `<path class="omitted" d="M${x} ${y}l1 1m0-1l-1 1"/>`);
   }).join("");
   return `<figure><figcaption>${name}</figcaption>
@@ -72,7 +72,7 @@ function gridPanel(scene) {
   const cells = list(g.positions).map(cell => {
     const title = `Offset ${cell.ix*g.step_px}, ${cell.iy*g.step_px} px · ` +
       (finite(cell.snr) ? `S/N ${number(cell.snr,3)} at ${number(cell.wavelength_um,4)} µm` : cell.excluded);
-    return `<g><title>${h(title)}</title><rect x="${cell.ix+2}" y="${2-cell.iy}" width=".94" height=".94" fill="${color(cell.snr,5,true)}"/></g>`;
+    return `<g><title>${h(title)}</title><rect x="${cell.ix+2}" y="${2-cell.iy}" width=".94" height=".94" fill="${sceneColor(cell.snr,5,true)}"/></g>`;
   }).join("");
   return `<div class="offset-grid"><svg viewBox="0 0 5 5" aria-label="Nearby signed signal to noise, target at centre" role="img">
     ${cells}<circle cx="2.46" cy="2.46" r=".3" fill="none" stroke="#cbd5ff" stroke-width=".08"/></svg>

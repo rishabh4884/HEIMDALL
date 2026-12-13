@@ -624,6 +624,54 @@ try {
     await shot("passband-probe");
     return band;
   });
+  if (REPEATS) await check("Deep Dive projects the local model, steps through residuals and returns control", async () => {
+    const before=posts.length;
+    await go("/?version="+encodeURIComponent(REPEATS));
+    await click("[data-panel=deep-dive]");
+    await waitFor('document.querySelector("#dive-repeats button") && !document.querySelector("#dive-cue").hidden');
+    await dragToSky("#dive-repeats button");
+    await waitFor('document.querySelector("#finding-trace").checkVisibility()');
+    const view=await evaluate('return new URLSearchParams(location.search).get("span")');
+    await click("#finding-trace");
+    await waitFor('document.querySelector("[data-trace=run]").getAttribute("aria-pressed")==="true"');
+    await press("Escape");
+    assert(await evaluate('return document.querySelector("[data-trace=run]").textContent==="Play"'),"Escape did not pause");
+    await click("#dive-trace [data-kind=observed]");
+    await waitFor('document.querySelector("#native-layer").dataset.patch==="observed"');
+    await click("#dive-trace [data-kind=model]");
+    await waitFor('document.querySelector("#native-layer").dataset.patch==="model"');
+    await click("#dive-trace [data-kind=residual]");
+    await waitFor('document.querySelector("#native-layer").dataset.patch==="residual" && !document.querySelector("#dive-pointer").hidden');
+    assert((await text("[data-trace=step]")).includes("pixel"),"no influential pixel was explained");
+    await sleep(240); await shot("trace-pixel");
+    await click("[data-trace=close]");
+    await waitFor('document.querySelector("#finding-readout").checkVisibility() && !document.querySelector("#native-layer").dataset.patch');
+    assert((await evaluate('return new URLSearchParams(location.search).get("span")'))===view,"return changed the camera");
+    await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+    try {
+      await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      await click("#finding-trace");
+      await click("#dive-trace [data-kind=residual]");
+      await waitFor('document.querySelector("#native-layer").dataset.patch==="residual" && !document.querySelector("#dive-pointer").hidden');
+      assert(await evaluate('const bounds=s=>document.querySelector(s).getBoundingClientRect();return bounds(".map-tools").right<=bounds("#native-layer").left && bounds("#dive-trace").bottom<=bounds(".instrument-dock").top && bounds(".instrument-dock").bottom<=bounds(".map-footer").top'),"narrow trace obscures a control");
+      await shot("trace-narrow");
+      await click('[data-native="mosaic"]');
+      await waitFor('document.querySelector("#dive-trace").hidden && !document.querySelector("#native-layer").dataset.patch && document.querySelector("#finding-anchor").checkVisibility()');
+      await send("Emulation.clearDeviceMetricsOverride");
+      await click("#finding-trace");
+      await waitFor('document.querySelector("[data-trace=unit]").textContent.length');
+      assert(await evaluate('return document.querySelector("[data-trace=run]").getAttribute("aria-pressed")==="false"'),"unexpected autoplay");
+      await click("#dive-trace [data-index]:last-child");
+      await waitFor('document.querySelector("[data-trace=go]").textContent.includes("matched visits")');
+      await click("[data-trace=go]");
+      await waitFor('document.querySelector("#repeat-focus").checkVisibility()');
+      assert(!await evaluate('return !!document.querySelector("#native-layer").dataset.patch'),"residual leaked onto another exposure");
+    } finally {
+      await send("Emulation.setEmulatedMedia",{features:[]});
+      await send("Emulation.clearDeviceMetricsOverride");
+    }
+    assert(posts.length===before,"evidence trace issued a write");
+  });
   if (REPEATS) await check("signed repeats link nearby sky, matched playback, measurement window and image pair", async () => {
     await go("/?version="+encodeURIComponent(REPEATS));
     await waitFor('document.querySelector("[data-action=repeat-band]")');

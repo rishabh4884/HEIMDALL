@@ -10,6 +10,8 @@ import { nativeLayer } from "./exposure-layer.js";
 import { activeRepeat } from "./repeat-view.js";
 import { repeatSky } from "./repeat-sky.js";
 import { createSurveyTool } from "./survey-tool.js";
+import { diveTrace } from "./dive-trace.js";
+import { repeatFindings } from "./trace-plan.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, investigationTarget, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
 import { JobTracker } from "./jobs.js";
@@ -71,6 +73,30 @@ const scenes = sceneWindow({ state, matches, current:native.current, probe:nativ
   select("observation",id,{keepPanel:true});
 } });
 
+const tracer = diveTrace({
+  sky,native,state,root:$("dive-trace"),tag:$("dive-cue"),pointer:$("dive-pointer"),
+  available:$("finding-trace"),openPanel,sync:()=>syncUrl(false),positionFinding,
+  fits(id) {
+    if (!scenes.open(id)) {
+      tracer.stop(true);
+      notice("Window blocked. The same pixel fits are available with the exposure.");
+      select("observation",id);
+    }
+  },
+  repeat(id) {
+    changeChart("repeats",id);
+    repeats.open("repeat-map",id);
+  },
+  pair(pair) {
+    const ids=new Set(twinContext().candidates.map(c=>c.obs_id));
+    if (!ids.has(pair.a)||!ids.has(pair.b)) return notice("Only one endpoint has an image. Inspect the motion report.");
+    state.twinPair=pair;
+    twin.setContext(twinContext());
+    openPanel("twin");
+    syncUrl(true);
+  }
+});
+
 function changeChart(kind, series = "") {
   repeats.close();
   state.series = kind==="repeats" ? activeRepeat(state.doc,series)?.band_id || "" :
@@ -92,7 +118,7 @@ function onCamera(view) {
   requestAnimationFrame(updateCompass);
   if (state.reviewFocus) requestAnimationFrame(positionFinding);
   clearTimeout(cameraTimer);
-  cameraTimer = setTimeout(() => syncUrl(false), 400);
+  if (!tracer.busy()) cameraTimer = setTimeout(() => syncUrl(false), 400);
 }
 
 function updateCompass() {
@@ -713,7 +739,10 @@ function toggleSeparate() {
 
 function setPlane(value, { silent = false } = {}) {
   if (!Number.isInteger(value)) return;
-  if (!silent && value!==state.plane) native.mosaic();
+  if (!silent && value!==state.plane) {
+    if (tracer.active()) tracer.stop();
+    native.mosaic();
+  }
   state.plane = Math.max(1, Math.min(102, value));
   const p = planeInfo(state.plane, state.wavelengths);
   $("plane-prev").disabled = state.plane === 1;
@@ -915,6 +944,8 @@ function renderReviewShelf() {
   const version = state.doc?.investigation_id;
   const auto = automaticReview.id === version ? automaticReview : {};
   const body = $("auto-review");
+  body.dataset.reserve=String(!!version && !auto.error);
+  body.setAttribute("aria-busy",String(!!version && !auto.error && !auto.data));
   if (!version) updateDiveList(body, empty("Open a saved target to inspect its exposures."));
   else if (auto.error) updateDiveList(body, empty(auto.error, true) + action("Retry inspection", "review-retry"));
   else if (!auto.data) updateDiveList(body, empty("Inspecting the saved measurements…"));
@@ -1048,6 +1079,15 @@ function renderDive() {
   $("dive-sensitivity").hidden = !doc?.investigation_id;
   $("dive-subject").textContent = doc?.target?.name || doc?.run_id || "";
   const flags = reviewFindings(doc);
+  const bands = repeatFindings(doc);
+  $("repeat-reviews").hidden=!bands.length;
+  const bandRows=bands.map(flag=>{
+    const key=JSON.stringify([noteRecord(),"repeat",flag.band]);
+    diveEntries.set(key,{flag});
+    return diveRow(key,flag.title,flag.detail,flag.id);
+  });
+  updateDiveList($("dive-repeats"),bandRows.slice(0,2).join("")+(bands.length>2 ?
+    details(`Show ${bands.length-2} more repeated bands`,bandRows.slice(2).join("")):""));
   const flaggedRows = flags.map(flag => {
     const key = JSON.stringify([noteRecord(), flag.kind, flag.id]);
     diveEntries.set(key, { flag });
@@ -1067,6 +1107,7 @@ function renderDive() {
 }
 
 function clearFinding() {
+  tracer.stop();
   state.reviewFocus = null;
   $("finding-readout").hidden = true;
   $("finding-anchor").hidden = true;
@@ -1077,6 +1118,12 @@ function clearFinding() {
 
 function positionFinding() {
   const el = $("finding-anchor");
+  if (tracer.active()) {
+    el.hidden=true;
+    $("comparison-stars").hidden=true;
+    tracer.position();
+    return;
+  }
   const geometry = sky.geometry();
   for (const button of $("comparison-stars").children) {
     const star = state.reviewFocus?.stars?.[Number(button.dataset.control)];
@@ -1103,7 +1150,7 @@ function updateFindingBand() {
   if (!flag) return;
   const plane = planeInfo(state.plane, state.wavelengths);
   const measured = finite(flag.wavelength) ? `Exposure ${number(flag.wavelength, 4)} µm · D${flag.detector}` : "";
-  const mosaic = state.layers.survey ? `Display mosaic · plane ${plane.plane}${finite(plane.wavelength) ? ` · ${number(plane.wavelength, 3)} µm nominal` : ""}` : "";
+  const mosaic = state.layers.survey ? `Survey mosaic · plane ${plane.plane}${finite(plane.wavelength) ? ` · ${number(plane.wavelength, 3)} µm nominal` : ""}` : "";
   $("finding-band").textContent = [measured, mosaic].filter(Boolean).join(" / ");
 }
 
@@ -1167,6 +1214,8 @@ function showFinding(flag, report = null, controlId = null) {
   box.querySelector("strong").textContent = flag.title;
   box.querySelector("span").textContent = flag.detail;
   box.hidden = false;
+  tracer.refresh();
+  tracer.mark(state.reviewFocus);
   announce(`${flag.title}. ${flag.detail}`);
 }
 
@@ -1183,6 +1232,7 @@ async function loadComparisonStars(focus, fit) {
   catch (err) { error = describe(err).message; }
   if (state.reviewFocus !== focus) return;
   const stars = focus.stars = comparisonStars(fit, coordinates, version, obs);
+  tracer.refresh(focus);
   const count = stars.filter(s => s.position).length;
   stars.forEach((star, i) => {
     const choice = document.createElement("button");
@@ -1214,6 +1264,7 @@ function inspectComparisonStar(e) {
   if (!star) return;
   state.reviewFocus.controlId = star.gaia_source_id;
   showComparisonStar(star);
+  tracer.mark(state.reviewFocus,star);
   syncUrl(true);
 }
 
@@ -1238,7 +1289,8 @@ function frameComparisonStars() {
   const readout = $("finding-readout").getBoundingClientRect();
   const toolbarAbove = tools.width > .8 * g.w;
   const left = toolbarAbove ? 24 : Math.min(g.w * .38, Math.max(24, tools.right - canvas.left + 24));
-  const right = g.w - 35, top = toolbarAbove ? tools.bottom - canvas.top + 24 : 98;
+  const nativeBottom = $("native-layer").getBoundingClientRect().bottom;
+  const right = g.w - 35, top = Math.max(toolbarAbove ? tools.bottom - canvas.top + 24 : 98,nativeBottom - canvas.top + 20);
   const bottom = Math.max(top + 40, readout.top - canvas.top - 66);
   const points = [[g.cx, g.cy], ...focus.stars.filter(s => s.position).map(s => sky.xy(s.position.ra_deg, s.position.dec_deg, g))];
   const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
@@ -1292,7 +1344,7 @@ function bindDive() {
   $("frame-controls").onclick = frameComparisonStars;
   $("dive-sensitivity").onclick = () => openSensitivity(30, 5);
   $("dive-analysis").onclick = () => { openPanel("investigations"); setTab("deeper"); };
-  new ResizeObserver(positionFinding).observe($("sky"));
+  new ResizeObserver(()=>positionFinding()).observe($("sky"));
   $("finding-anchor").onclick = () => $("finding-evidence").click();
   $("finding-dismiss").onclick = () => { clearFinding(); syncUrl(false); $("sky").focus(); };
   $("finding-evidence").onclick = () => {
@@ -1422,9 +1474,14 @@ function setTab(tab) {
 
 function openPanel(panel) {
   const ws = document.querySelector(".workspace");
+  if (panel!=="none" && tracer.active()) tracer.stop(true);
   if (panel!=="none" && state.repeatFocus) repeats.close();
   ws.dataset.panel = panel;
-  if (panel === "deep-dive") { renderDive(); loadReviews(); }
+  if (panel === "deep-dive") {
+    renderDive(); loadReviews();
+    const n=list(state.doc?.measurements).length;
+    tracer.pulse("Deep Dive",n?`${n} saved exposure${n===1?"":"s"}`:"Review workspace");
+  }
   for (const b of document.querySelectorAll(".map-tools [data-panel]")) b.setAttribute("aria-expanded", b.dataset.panel === panel);
   twin.show(panel === "twin");
   surveys.show(panel === "surveys");
