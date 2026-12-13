@@ -39,6 +39,10 @@ class EvidenceBundleTests(unittest.TestCase):
         (t / "latest.json").write_text(json.dumps({"investigation_id": "tinv:NASA-01:0000aaaa"}))
         (cache / "context" / "gaia").mkdir(parents=True)
         (cache / "context" / "gaia" / "answer.csv").write_text("source_id\n1\n")
+        for folder in ("survey-history", "optical-history"):
+            (st / folder).mkdir()
+            (st / folder / ("a" * 32 + ".json")).write_text("{}")
+            (st / folder / "notes.json").write_text("{}")
         self.st, self.cache = st, cache
         self.bundle = self.tmp / "bundle"
         self.out = export_bundle(st, cache, self.bundle)
@@ -65,6 +69,10 @@ class EvidenceBundleTests(unittest.TestCase):
         self.assertTrue(saved.startswith(str((dst / "state").resolve())))
         self.assertEqual(keys, ["obs:A|r|full"])
         self.assertTrue((dst / "cache" / "context" / "gaia" / "answer.csv").is_file())
+        self.assertEqual(self.out["survey_files"], 2)
+        for folder in ("survey-history", "optical-history"):
+            self.assertTrue((dst / "state" / folder / ("a" * 32 + ".json")).is_file())
+            self.assertFalse((dst / "state" / folder / "notes.json").exists())
         self.assertEqual(json.loads((dst / "state" / "evidence_import.json").read_text())["bundle_id"], self.out["bundle_id"])
         with self.assertRaises(HeimdallError):  # never silently merged into existing state
             import_bundle(self.bundle, dst / "state", dst / "cache")

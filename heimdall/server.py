@@ -11,6 +11,8 @@ Endpoints (prefix ``/api/v1``):
   GET  /capabilities                   versioned capability contract (analyses, prerequisites, limits, validation state)
   GET  /survey-history                read a stored infrared history for ?version=... or ?ra=...&dec=... without contacting the archive
   POST /survey-history                explicitly collect NEOWISE and 2MASS source entries for {"version":...} or {"ra":...,"dec":...}
+  GET  /optical-history               read a Gaia DR3 field or a selected time series from local state
+  POST /optical-history               request the field, then a source_id from that field. Radius in arcmin (3 or 12)
   GET  /targets/{target_id}/report?format=json|md   portable report: data, methods, validation, claims, patterns, limitations, versions
   GET  /targets/{target_id}/patterns   motion/temporal/spectral/spatial pattern record with links, dependency groups and missing dimensions
   GET  /targets/{target_id}/followup   discriminating follow-up actions (bounded, persisted, never repeated); POST /followup/{action_id}/run
@@ -148,7 +150,9 @@ class Api:
     """Routing and validation, independent of the socket layer (tested directly)."""
 
     def __init__(self, engine, worker_running=lambda: False) -> None:
+        from .optical_history import OpticalHistory
         from .survey_history import SurveyHistory
+        self.optical = OpticalHistory(engine.settings)
         self.histories = SurveyHistory(engine.settings)
         self.engine = engine
         self.svc = engine.data_service()  # created eagerly: one service object per process
@@ -163,8 +167,8 @@ class Api:
         route = (method, p[0] if p else "")
         if route == ("GET", "health"):
             return 200, self.health()
-        if p == ["survey-history"] and method in ("GET", "POST"):
-            return self.history(method, query, body)
+        if p in (["survey-history"], ["optical-history"]) and method in ("GET", "POST"):
+            return self.history(method, query, body, optical=p == ["optical-history"])
         if method == "GET" and p == ["benchmarks", "variability-ranking"]:
             from .targets.ml_eval import reference_benchmark
             return 200, reference_benchmark()
@@ -398,24 +402,34 @@ class Api:
         raise ApiError(404, "NOT_FOUND", f"no route for {method} {path}")
 
     # -- handlers --------------------------------------------------------------------------------------------
-    def history(self, method, query, body):
+    def history(self, method, query, body, *, optical=False):
         from .context.survey_match import anchor, position
         if method == "POST":
             if not isinstance(body, dict) or query or any(isinstance(v, (bool, dict, list)) for v in body.values()):
                 raise ApiError(400, "INPUT_INVALID", "Use a JSON object with an investigation version or a position.")
+            if "source_id" in body and not isinstance(body["source_id"], str):
+                raise ApiError(400, "INPUT_INVALID", "Give the Gaia DR3 source ID as a string to preserve all digits.")
             query = {k: [str(v)] for k, v in body.items()}
         if any(len(v) != 1 for v in query.values()):
             raise ApiError(400, "INPUT_INVALID", "Supply one position or version.")
         try:
+            options = {}
+            if optical:
+                query = dict(query)
+                radius = query.pop("radius", ["3"])[0]
+                if radius not in ("3", "12"):
+                    raise ValueError("Use a Gaia search radius of 3 or 12 arcmin.")
+                options = {"radius": int(radius), "source_id": query.pop("source_id", [None])[0]}
             if set(query) == {"version"}:
                 a = anchor(self.investigation_snapshot(query["version"][0]))
             elif set(query) == {"ra", "dec"}:
                 a = position(_ra(_num(query, "ra", -360., 720.)), _num(query, "dec", -90., 90.))
             else:
                 raise ApiError(400, "INPUT_INVALID", "Supply a version or both ra and dec.")
+            service = self.optical if optical else self.histories
+            result = service.get(a, **options, collect=method == "POST", background=True)
         except ValueError as exc:
             raise ApiError(400, "INPUT_INVALID", str(exc)) from None
-        result = self.histories.get(a, collect=method == "POST", background=True)
         return (202 if result["status"] == "COLLECTING" else 200), result
 
     def investigation_snapshot(self, identifier):

@@ -21,7 +21,7 @@ from .config import load_settings
 from .contracts.outcomes import ErrorCode, HeimdallError
 from .data_access.registry import default_registry
 
-USAGE = "usage: python3 -m heimdall {version|check|sources|access|coverage|investigate|target|survey-history|runs|inspect|reinvestigate|validate|reproduce|skymap|playback|export|config|cache|demo}"
+USAGE = "usage: python3 -m heimdall {version|check|sources|access|coverage|investigate|target|survey-history|optical-history|runs|inspect|reinvestigate|validate|reproduce|skymap|playback|export|config|cache|demo}"
 
 
 def _env_file() -> Path | None:
@@ -139,6 +139,13 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--ra", type=float)
     s.add_argument("--dec", type=float)
     s.add_argument("--json", action="store_true", help="include every matched frame, quality screen and archive query")
+    s = sub.add_parser("optical-history", help="discover Gaia DR3 optical time series and analyse one selected source")
+    s.add_argument("--target", help="saved target ID, or use --ra and --dec for a fixed position")
+    s.add_argument("--ra", type=float)
+    s.add_argument("--dec", type=float)
+    s.add_argument("--radius", type=int, choices=[3, 12], default=3, help="search radius in arcminutes")
+    s.add_argument("--source-id", help="exact Gaia DR3 identifier in the returned field")
+    s.add_argument("--json", action="store_true", help="include catalogue provenance, flags, visits, power spectrum and screening tests")
     s = sub.add_parser("target", help="named (NASA-01..05) or coordinate-addressable target investigations")
     s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "claims", "followup", "followup-run", "report"])
     s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment")
@@ -353,7 +360,7 @@ def _run(args) -> int:
         return 0 if result["status"]["execution"] != "FAILED" else 1
     elif args.command == "data":
         return _data(engine, args)
-    elif args.command == "survey-history":
+    elif args.command in ("survey-history", "optical-history"):
         from .context.survey_match import anchor, position
         from .survey_history import SurveyHistory
         from .server import RE_TARGET
@@ -366,6 +373,36 @@ def _run(args) -> int:
                 raise ValueError("Supply --target with a saved ID or both --ra and --dec.")
         except ValueError as exc:
             raise HeimdallError.of(ErrorCode.INPUT_INVALID, str(exc)) from None
+        if args.command == "optical-history":
+            from .optical_history import OpticalHistory
+            optical = OpticalHistory(engine.settings)
+            result = optical.get(a, radius=args.radius, collect=True)
+            if args.source_id is not None and result["status"] == "COMPLETED":
+                try:
+                    result = optical.get(a, radius=args.radius, source_id=args.source_id, collect=True)
+                except ValueError as exc:
+                    raise HeimdallError.of(ErrorCode.INPUT_INVALID, str(exc)) from None
+            if args.json:
+                _print(result, True)
+            else:
+                print(f"Gaia DR3 · {result['status']} · {result['key']}")
+                if result.get("reason"):
+                    print(result["reason"])
+                elif result["stage"] == "field":
+                    print(f"{len(result['sources'])} sources with published light curves shown within {args.radius} arcmin")
+                    for star in result["sources"]:
+                        print(f"{star['source_id']} · {star['identity']} · {star['separation_arcsec']:.3f}″")
+                    print("Use --source-id for a listed source." if result["sources"] else
+                          "Try --radius 12 or another direction. An empty result says nothing about brightness.")
+                else:
+                    print(result["source"]["source_id"], result["source"]["identity"])
+                    for name, band in result["analysis"]["bands"].items():
+                        test = band["screen"]
+                        best = f" · strongest peak {test['best']['period_days']:.1f} d" if test["best"] else ""
+                        print(f"{name} · {band['accepted']} accepted · {test['n_visits']} visits · {test['status']}{best}")
+                        print(test["reason"])
+                    print(result["analysis"]["scope"])
+            return 0 if result["status"] == "COMPLETED" else 1
         result = SurveyHistory(engine.settings).get(a, collect=True)
         if args.json:
             _print(result, True)

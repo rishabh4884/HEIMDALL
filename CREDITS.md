@@ -21,6 +21,8 @@ HEIMDALL's own source code is released under the MIT License (see `LICENSE`). Th
 
 The [2MASS Point Source Catalog](https://www.ipac.caltech.edu/2mass/releases/allsky/doc/ancillary/pscformat.html) is a product of the Two Micron All Sky Survey, a joint project of the University of Massachusetts and IPAC at Caltech, funded by NASA and the National Science Foundation. The [NEOWISE single-exposure source database](https://wise2.ipac.caltech.edu/docs/release/neowise/expsup/sec2_1a.html) is a product of the NEOWISE project at the Jet Propulsion Laboratory, California Institute of Technology, funded by NASA. Both are queried through NASA/IPAC IRSA. Please follow the archives’ acknowledgement instructions when publishing results.
 
+The [Gaia DR3 epoch photometry catalogue](https://doi.org/10.26093/cds/vizier.1355) is accessed through CDS VizieR at CfA. Source selection uses the ESA Gaia archive. Credit ESA/Gaia/DPAC and CDS as above.
+
 ## Software
 
 | Package | License | Citation |

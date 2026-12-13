@@ -6,6 +6,7 @@ A bundle is a directory (optionally packed as ``.tar.gz``) containing:
 * ``bundle.json`` -- id, creation time, software version and source commit, every file with SHA-256, size and role, a contents summary,
   and the data sources with their redistribution terms;
 * ``state/targets/**`` -- every saved target investigation version and supersession log;
+* ``state/survey-history/*.json`` and ``state/optical-history/*.json`` -- collected catalogue and time-series results;
 * ``state/runs/<run_id>/**`` -- blind-pipeline runs referenced by the data service (and any requested);
 * ``state/dataservice/service.sqlite3`` -- a consistent snapshot (SQLite backup API) of the inventory, manifests, jobs and result index;
 * ``state/dataservice/store/objects/**`` -- the verified SPHEREx products and calibrations pinned by the frozen manifests (content-addressed);
@@ -37,9 +38,12 @@ DATA_SOURCES = [
     {"name": "SPHEREx spectral images and ePSF calibration", "provider": "NASA/IPAC Infrared Science Archive (IRSA)",
      "terms": "public NASA mission data; IRSA asks users to acknowledge IRSA and the SPHEREx mission in publications",
      "redistribution": "permitted for these public products with acknowledgement; confirm the current IRSA/SPHEREx data policy before public posting"},
-    {"name": "Gaia DR3 query results (cached)", "provider": "ESA Gaia archive / IRSA mirror",
-     "terms": "ESA Gaia data are freely available; acknowledgement of ESA/Gaia/DPAC is required",
+    {"name": "Gaia DR3 query results (cached)", "provider": "ESA Gaia archive / IRSA / CDS VizieR I/355 via CfA",
+     "terms": "Acknowledge ESA/Gaia/DPAC and CDS VizieR for optical epoch records",
      "redistribution": "small cached query results for reproduction; confirm the ESA Gaia terms before public posting"},
+    {"name": "2MASS and NEOWISE catalogue results (cached)", "provider": "NASA/IPAC IRSA",
+     "terms": "Credit IRSA, 2MASS and NEOWISE as applicable. See CREDITS.md",
+     "redistribution": "small cached query results for reproduction; consult the archive guidance before publication"},
     {"name": "CatWISE2020 / JPL small-body answers (cached)", "provider": "IRSA / JPL SSD",
      "terms": "public catalogue / service results; acknowledgement requested", "redistribution": "small cached answers for reproduction"},
 ]
@@ -102,6 +106,10 @@ def export_bundle(state_dir: Path, cache_dir: Path, out: Path, *, runs: list[str
     for p in sorted((state_dir / "targets").rglob("*")) if (state_dir / "targets").is_dir() else []:
         if p.is_file() and p.suffix in (".json", ".jsonl"):
             add(p, f"state/{p.relative_to(state_dir)}", "target_result")
+    for folder in ("survey-history", "optical-history"):
+        for p in sorted((state_dir / folder).glob("*.json")):
+            if p.is_file() and not p.is_symlink() and len(p.stem) == 32 and all(c in "0123456789abcdef" for c in p.stem):
+                add(p, f"state/{folder}/{p.name}", "survey_result")
     run_ids = sorted(set(frun) | set(runs or []))
     for rid in run_ids:
         d = state_dir / "runs" / rid
@@ -116,6 +124,7 @@ def export_bundle(state_dir: Path, cache_dir: Path, out: Path, *, runs: list[str
             "software_version": __version__, "source_commit": _commit(),
             "contents": {"manifests": sorted(manifests), "products": len(shas) - len(missing_objects), "products_missing_at_export": missing_objects,
                          "target_files": sum(f["role"] == "target_result" for f in files), "runs": run_ids,
+                         "survey_files": sum(f["role"] == "survey_result" for f in files),
                          "context_cache_files": sum(f["role"] == "context_cache" for f in files), "total_bytes": sum(f["size"] for f in files)},
             "data_sources": DATA_SOURCES, "excluded": ["settings and .env (secrets)", "unpinned store objects", "the legacy adapter cache"],
             "files": sorted(files, key=lambda f: f["path"])}
@@ -123,7 +132,7 @@ def export_bundle(state_dir: Path, cache_dir: Path, out: Path, *, runs: list[str
     (out / "bundle.json").write_text(json.dumps(body, indent=1, sort_keys=True), encoding="utf-8")
     result = {"bundle_id": body["bundle_id"], "path": str(out), "files": len(files), "bytes": body["contents"]["total_bytes"],
               "products": body["contents"]["products"], "manifests": body["contents"]["manifests"], "runs": run_ids,
-              "products_missing_at_export": missing_objects}
+              "products_missing_at_export": missing_objects, "survey_files": body["contents"]["survey_files"]}
     if archive:
         tar = out.with_suffix(".tar.gz")
         with tarfile.open(tar, "w:gz") as tf:
