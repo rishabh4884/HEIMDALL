@@ -16,6 +16,7 @@ from heimdall.engine.sky_controls import (
     sky_control_positions,
 )
 from heimdall.engine.skygeom import offsets_arcsec
+from heimdall.targets.evidence_paths import evidence_paths
 from heimdall.targets.variability import analyse_variability
 
 
@@ -82,6 +83,17 @@ def stamp(m, f=None, s=None):
 
 
 class RepeatedPixelTests(unittest.TestCase):
+    def test_pixel_followup_pins_the_exact_band_and_version(self):
+        rows = [stamp(row(0, 4), f=0.1), stamp(row(1, 4))]
+        v = analyse_variability(rows, EngineConfig())
+        doc = {"investigation_id": "example", "measurements": rows, "analyses": {"variability": v}}
+        path = next(p for p in evidence_paths(doc) if p["problem"] == "pixel_dependence")
+        self.assertEqual(path["from_investigation"], "example")
+        self.assertEqual(path["ref"], v["signed_repeats"]["bands"][0]["band_id"])
+        self.assertEqual(path["destination"], "repeat_pixel")
+        v["signed_repeats"]["bands"][0]["estimate"]["pixel_stress"]["coverage"] = "PARTIAL"
+        self.assertFalse(any(p["problem"] == "pixel_dependence" for p in evidence_paths(doc)))
+
     def test_losing_precision_without_moving_flux_is_a_distinct_two_visit_check(self):
         a, b = stamp(row(0, 4), s=2.0), stamp(row(1, 4))
         orig = deepcopy([a, b])

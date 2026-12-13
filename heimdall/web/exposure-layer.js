@@ -3,6 +3,7 @@ import { imageTransform, imagePixel } from "./image-mesh.js";
 import { finite, list, number, productFor } from "./records.js";
 import { formatEpoch } from "./timeline.js";
 import { sceneColor } from "./scene-view.js";
+import { pixelEffects, pixelEffectText } from "./pixel-effects.js";
 
 const bytes = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
 
@@ -68,18 +69,20 @@ export function cropKey(row) {
 
 // A saved model is defined only on its fitted native pixels. No warping,
 // extrapolation or normalization to the surrounding survey mosaic.
-export function scenePatch(layer,measurement,kind) {
+export function scenePatch(layer,measurement,kind,doc=null) {
   const stamp=measurement?.local_scene?.stamp;
-  const key={observed:"data_mjy_sr",model:"fitted_mjy_sr",residual:"residual_sigma"}[kind];
-  if (!stamp || !key || !layer || measurement.product_checksum!==layer.sha256 ||
+  const key={observed:"data_mjy_sr",model:"fitted_mjy_sr",residual:"residual_sigma",omission:"omission"}[kind];
+  if (!stamp || typeof key!=="string" || !layer || measurement.product_checksum!==layer.sha256 ||
       measurement.obs_id!==layer.obs_id || !Number.isInteger(stamp.size) || stamp.size<1 || stamp.size>63) return null;
   const {size:n,left,bottom}=stamp, u=left-layer.left,v=bottom-layer.bottom;
   if (![left,bottom].every(Number.isInteger) || u<0 || v<0 || u+n>layer.width || v+n>layer.height) return null;
   const planes=[stamp.data_mjy_sr,stamp.fitted_mjy_sr,stamp.residual_sigma];
   if (!planes.every(p=>Array.isArray(p) && p.length===n*n && p.every(value=>value===null || finite(value)))) return null;
-  const scale=kind==="residual"?5:Math.max(1e-8,...planes[0].concat(planes[1]).filter(finite).map(Math.abs));
-  const values=stamp[key].map((value,k)=>layer.mask[(v+Math.floor(k/n))*layer.width+u+k%n] || !finite(stamp.data_mjy_sr[k]) ? null : value);
-  return {kind,n,u,v,scale,values,stamp};
+  const effects=kind==="omission"?pixelEffects(doc,measurement):null;
+  if (kind==="omission" && !effects) return null;
+  const scale=effects?effects.scale:kind==="residual"?5:Math.max(1e-8,...planes[0].concat(planes[1]).filter(finite).map(Math.abs));
+  const values=(effects?.change||stamp[key]).map((value,k)=>layer.mask[(v+Math.floor(k/n))*layer.width+u+k%n] || !finite(stamp.data_mjy_sr[k]) ? null : value);
+  return {kind,n,u,v,scale,values,stamp,effects};
 }
 
 function patchCanvas(patch) {
@@ -88,7 +91,7 @@ function patchCanvas(patch) {
   const ctx=canvas.getContext("2d");
   patch.values.forEach((value,i)=>{
     const x=i%patch.n*4, y=Math.floor(i/patch.n)*4;
-    ctx.fillStyle=sceneColor(value,patch.scale,patch.kind==="residual");
+    ctx.fillStyle=sceneColor(value,patch.scale,patch.kind==="residual"||patch.kind==="omission");
     ctx.fillRect(x,y,4,4);
     if (!finite(value)) {
       ctx.fillStyle="#51576c";
@@ -188,7 +191,7 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
     delete root.dataset.patch;
     if (kind && obs===row?.obs_id && mode==="image") {
       const m=list(state.doc?.measurements).find(m=>m.obs_id===obs);
-      patch=scenePatch(layer,m,kind);
+      patch=scenePatch(layer,m,kind,state.doc);
       if (patch) {
         patch.bitmap=patchCanvas(patch);
         root.dataset.patch=kind;
@@ -223,6 +226,10 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
     const u=p && patch ? p.x-patch.stamp.left : -1,v=p && patch ? p.y-patch.stamp.bottom : -1;
     if (patch && u>=0 && v>=0 && u<patch.n && v<patch.n) {
       const value=patch.values[v*patch.n+u];
+      if (patch.effects && finite(value)) {
+        by("readout").textContent=`x ${p.x}  y ${p.y} · ${pixelEffectText(patch.effects,v*patch.n+u,true)}`;
+        return;
+      }
       by("readout").textContent=`x ${p.x}  y ${p.y} · ${patch.kind} ${finite(value)?number(value,5)+(patch.kind==="residual"?"σ":" MJy/sr"):"excluded"}`;
     } else by("readout").textContent=p ? `x ${p.x}  y ${p.y} · FITS ${p.mask===2?"missing":number(p.value,5)+" MJy/sr"+(p.mask===1?" · masked":"")}` : "";
   });

@@ -4,8 +4,9 @@ import { empty, h, list, number } from "./records.js";
 import { formatEpoch } from "./timeline.js";
 
 export function sceneWindow({ state, matches, current:currentExposure, select, onOpen, probe }) {
+  let focusPixel;
   const tool = companion({title:"Image fits", className:"scene-window", mount({root}) {
-    bindPixels(root, () => state.doc, null, probe);
+    focusPixel=bindPixels(root, () => state.doc, null, probe);
     root.addEventListener("change",e => {
       if (e.target.matches("[data-scene-choice]")) select(e.target.value);
     });
@@ -47,10 +48,18 @@ export function sceneWindow({ state, matches, current:currentExposure, select, o
       ${active ? `<p class="record-kind">${h(current)} · D${h(active.detector)} · ${number(active.wavelength_um,4)} µm</p>` + scenePanel(record,active,true) : empty(current)}`;
     if (selector) root.querySelector(selector)?.focus({preventScroll:true});
   }
-  function open(id) {
+  function open(id,point) {
     if (!tool.open()) return false;
     refresh(id);
     onOpen();
+    if (point) {
+      const panel=tool.current()?.root.querySelector("[data-scene]");
+      const stamp=list(state.doc?.measurements).find(m=>m.obs_id===id)?.local_scene?.stamp;
+      if (panel?.dataset.scene===id && stamp) {
+        const index=(point.y-stamp.bottom)*stamp.size+point.x-stamp.left;
+        focusPixel(panel,index);
+      }
+    }
     return true;
   }
   return {open,refresh};

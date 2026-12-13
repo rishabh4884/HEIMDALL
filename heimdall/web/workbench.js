@@ -76,8 +76,8 @@ const scenes = sceneWindow({ state, matches, current:native.current, probe:nativ
 const tracer = diveTrace({
   sky,native,state,root:$("dive-trace"),tag:$("dive-cue"),pointer:$("dive-pointer"),
   available:$("finding-trace"),openPanel,sync:()=>syncUrl(false),positionFinding,
-  fits(id) {
-    if (!scenes.open(id)) {
+  fits(id,point) {
+    if (!scenes.open(id,point)) {
       tracer.stop(true);
       notice("Window blocked. The same pixel fits are available with the exposure.");
       select("observation",id);
@@ -1172,6 +1172,15 @@ async function restoreDive(key) {
   return restoreEntry(entry);
 }
 
+async function tracePixel(bandId) {
+  const doc=state.doc, flag=repeatFindings(doc).find(f=>f.band===bandId);
+  if (!flag) return notice("The band has no saved pixel grid.");
+  const entry={flag};
+  if (!await restoreEntry(entry)) return;
+  if (state.doc?.investigation_id!==doc.investigation_id || state.reviewFocus?.flag!==flag) return;
+  if (!tracer.start("omission")) notice("This record stores only a summary. Run the image fit again to test every pixel.");
+}
+
 async function restoreEntry(entry) {
   const query = entry.query || entry.pin?.query || flagQuery(entry.flag);
   const parsed = parse(query);
@@ -1791,6 +1800,7 @@ async function inspectCheck(id) {
   const p = inspectPath(state, id);
   if (!p) return;
   switch (p.destination) {
+    case "repeat_pixel": return tracePixel(p.ref);
     case "observation": return select("observation", p.ref);
     case "chart": openPanel("charts"); return changeChart(p.ref);
     case "run": return openRecord("run", p.ref);
@@ -1832,6 +1842,7 @@ function runAction(el) {
     case "series": openPanel("charts"); return changeChart("flux", id);
     case "repeat-band": openPanel("charts"); return changeChart("repeats",id);
     case "repeat-inspect": return select("observation",id);
+    case "repeat-pixel": return tracePixel(id);
     case "repeat-map": case "repeat-offset": case "repeat-play": return repeats.open(kind,id);
     case "repeat-pair": {
       const b=activeRepeat(state.doc,id);

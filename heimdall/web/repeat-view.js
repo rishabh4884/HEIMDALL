@@ -3,11 +3,12 @@ import { action, details, empty, facts, finite, h, label, list, number, para, st
 import { formatEpoch } from "./timeline.js";
 
 const names = {
+  CHECK_PIXELS:"Sensitive to a detector pixel",
   CHECK_VISITS:"Depends on a visit", REVIEW:"Check the fit", WITHHELD:"Withheld",
   CONDITIONAL_LIMIT:"Conditional upper bound", REPEAT_SIGNAL:"Recurring flux · verify the source",
 };
 const bandsOf = doc => list(doc?.analyses?.variability?.signed_repeats?.bands);
-const firstOf = bands => bands.find(b=>b.estimate && b.n_individual_limits) || bands.find(b=>b.estimate) || bands[0];
+const firstOf = bands => bands.find(b=>b.status==="CHECK_PIXELS") || bands.find(b=>b.estimate && b.n_individual_limits) || bands.find(b=>b.estimate) || bands[0];
 const waveLabel = b => `D${b.detector} · ${number(b.minimum_um,5)}${b.span_um>0?"–"+number(b.maximum_um,5):""} µm`;
 const status = b => names[b.status] || label(b.status);
 
@@ -66,7 +67,9 @@ export function repeatChooser(state,model) {
     `<div class="repeat-mean"><strong>${number(model.mean.flux_ujy)} ± ${number(model.mean.sigma_ujy)} µJy</strong><span>S/N ${number(model.mean.snr)}</span>
       ${finite(model.mean.conditional_limit_ujy)?`<span>3σ bound ${number(model.mean.conditional_limit_ujy)} µJy</span>`:""}</div>` : "";
   const tools= model.omitted.filtered ? button("clear-filters","","Show full band") :
-    [button("repeat-play",b.band_id,state.playing && state.repeatFocus?"Pause":"Play matched visits"),
+    [model.mean?.pixel_stress?.coverage==="COMPLETE" ?
+       button("repeat-pixel",b.band_id,"Trace pixel","Show the effect of each pixel on the sky"):"",
+     button("repeat-play",b.band_id,state.playing && state.repeatFocus?"Pause":"Play matched visits"),
      button("repeat-pair",b.band_id,"Compare pair",`Closest wavelengths · ${number(b.pair?.baseline_days,2)} days apart`),
      model.mean?.matched_sky?.n?button("repeat-map",b.band_id,"Show sky checks"):""].join("");
   return `<section class="repeat-overview"><label class="repeat-select">Matched band
@@ -108,6 +111,46 @@ function ring(b) {
     ${para("Select a point to locate it. Open circles lack a complete set. Real sources and shared pixels can affect these readings.")}</div></div>`;
 }
 
+export function pixelSummary(b) {
+  const p=b?.estimate?.pixel_stress;
+  if (!p) return "";
+  if (!p.n_tests || !p.inspect) return para(p.reason || "No saved pixel test for this band.");
+  const ref=p.reference, q=p.inspect;
+  const crossings=ref.snr>=3?p.n_below:p.n_at_or_above;
+  const opposite=ref.snr>=3?"below":"at or above";
+  const detail=`Combined S/N was ${opposite} 3 in ${crossings} of ${p.n_tests} tests.`;
+  const values=list(p.exposures).flatMap(r=>list(r.snr_by_pixel).filter(finite));
+  const min=Math.min(p.weakest.snr,ref.snr),max=Math.max(p.strongest.snr,ref.snr);
+  const padding=Math.max(.06,(max-min)*.05);
+  const bins=52, counts=Array(bins).fill(0);
+  const norm=v=>(v-min+padding)/(max-min+2*padding);
+  const x=v=>12+norm(v)*312;
+  for (const v of values) counts[Math.min(bins-1,Math.max(0,Math.floor(norm(v)*bins)))]++;
+  const top=Math.log1p(Math.max(...counts));
+  const plot=values.length===p.n_tests && top>0 ? `<svg class="pixel-distribution" viewBox="0 0 336 78" role="img" aria-label="${h(detail)} Range ${number(min)} to ${number(max)}. Bar height is log one plus count.">
+    ${counts.map((v,i)=>v?`<rect x="${12+i*6}" y="${52-29*Math.log1p(v)/top}" width="5" height="${29*Math.log1p(v)/top}"><title>${v} omission${v===1?"":"s"}</title></rect>`:"").join("")}
+    ${norm(3)>=0&&norm(3)<=1?`<path d="M${x(3)} 17V56" stroke-dasharray="2 2" class="pixel-threshold"><title>S/N 3</title></path>
+        <text class="threshold-label" x="${Math.max(20,Math.min(316,x(3)))}" y="10" text-anchor="middle">S/N 3</text>`:""}
+    <path d="M${x(ref.snr)} 17V56" class="pixel-ref"/><circle cx="${x(q.snr)}" cy="18" r="4"/>
+    <text x="12" y="70">${number(min,2)}</text><text x="168" y="70" text-anchor="middle">Combined S/N</text>
+    <text x="324" y="70" text-anchor="end">${number(max,2)}</text></svg>`:"";
+  const row=(name,s)=>[name,`${number(s.flux_ujy,2)} ± ${number(s.sigma_ujy,2)}`,number(s.snr,3),
+    `${number(s.chi2,2)} / ${s.dof}`,number(s.inflation,2)+"×"];
+  const comparison=table(["Local fits","Mean ± error (µJy)","S/N","χ² / dof","Error scale"],[row("All pixels",ref),row("One omitted",q)]);
+  return `<section class="pixel-summary"><h4>Remove one pixel at a time</h4>
+    ${p.coverage!=="COMPLETE"?para("Partial coverage. Some images contain only the largest recorded flux shift."):""}
+    <p>${h(detail)}</p>${plot}
+    <p class="pixel-transition"><span>All pixels ${number(ref.snr,2)}</span><b>Omitted ${number(q.snr,2)}</b></p>
+    ${comparison}
+    <p>${button("repeat-inspect",q.obs_id,q.obs_id,"Inspect the exposure","text-button")} · local change ${number(q.shift_sigma)}σ · ${number(100*q.information_loss,1)}% of local flux information lost.</p>
+    ${details("Weights and pixel counts",
+      para("The reference uses each local fit’s own error. For each omission the visit weights and uncertainty from the scatter are recomputed. Off-position scales stay fixed. These tests share pixels. Bar height uses log(1 + count).")+
+      table(["Exposure","Tested","Lowest combined S/N","Max shift","Max information loss"],list(p.exposures).map(r=>[
+        button("repeat-inspect",r.obs_id,r.obs_id,"Inspect the exposure","text-button"),r.n_tests,number(r.weakest?.snr),
+        r.largest_shift?number(r.largest_shift.shift_sigma)+"σ":"—",r.largest_loss?number(100*r.largest_loss.information_loss,1)+"%":"—"])))}
+  </section>`;
+}
+
 export function repeatDetail(state,model) {
   const b=model.band;
   const report=state.doc?.analyses?.variability?.signed_repeats;
@@ -134,7 +177,7 @@ export function repeatDetail(state,model) {
     ["Nearest pair",b.pair?.a+" · "+b.pair?.b],["Separation",number(b.pair?.separation_bandwidths,4)+" bandwidths"],
     ["Method",report.method]]);
   return `<div class="repeat-detail">${list(b.reasons).slice(1).map(para).join("")}
-    ${e?`<div class="repeat-diagnostics"><div><h4>Remove one epoch</h4>${omitted}</div>${ring(b)}</div>
+    ${e?`${pixelSummary(b)}<div class="repeat-diagnostics"><div><h4>Remove one epoch</h4>${omitted}</div>${ring(b)}</div>
       ${facts([["Local fit",e.alternate?`${number(e.alternate.flux_ujy)} ± ${number(e.alternate.sigma_ujy)} µJy`:"Unavailable"],
         ["χ² · dof",number(e.chi2)+" · "+e.dof],["Uncertainty factor",number(e.inflation,3)+"×"],
         ["Same-image stars",b.field_check?.status==="COMPLETED"?b.field_check.n_series+" · scale "+number(e.field_scale,2):b.field_check?.reason]])}`:""}

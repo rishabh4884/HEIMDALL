@@ -698,6 +698,28 @@ body.survey-window { overflow: auto; }
 }
 .native-pixels .target-centre { stroke: #bfb7ff; stroke-dasharray: 3 2; stroke-width: 1.25; }
 .native-pixels .probe-cross { stroke: #fff; stroke-width: 1.6; filter: drop-shadow(0 1px 1px #000); }
+.native-pixels.four-planes { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.native-pixels .crossing { fill:none; stroke:#d1ceff; stroke-width:.09; }
+.pixel-summary { margin:12px 0 17px; padding:10px 12px; border-radius:5px; background:var(--paper); min-width:0; }
+.pixel-summary h4 { margin:0 0 4px; }
+.pixel-summary .pixel-distribution { max-width:500px; display:block; margin:auto; width:100%; height:auto; stroke:none; }
+.pixel-distribution rect { fill:#6e99cf; }
+.pixel-distribution .pixel-threshold { stroke:#a8aac0; stroke-width:1; }
+.pixel-distribution .threshold-label { fill:#c7cce0; font-size:9px; }
+.pixel-distribution .pixel-ref { stroke:#b7d4ff; stroke-width:1.5; }
+.pixel-distribution circle { fill:#c1a1ff; }
+.pixel-distribution text { fill:#bfc6db; font:11px var(--mono); }
+.pixel-summary .pixel-transition { display:flex; flex-wrap:wrap; gap:7px 18px; justify-content:center; font:.82rem var(--mono); }
+.pixel-transition span { color:#b7d4ff; }
+.pixel-transition span::before { content:"│ "; }
+.pixel-transition b { color:#c1a1ff; }
+.pixel-transition b::before { content:"● "; }
+.repeat-tools [data-action=repeat-pixel] { color:#d0baff; background:#30294d; }
+.scene-inspector .omission-key { font-size:.79rem; color:var(--muted); line-height:1.5; margin:5px 0; }
+.scene-inspector [data-pixel-effect] { color:#c5b8ff; font:.81rem/1.5 var(--mono); margin:2px 0 8px; min-height:2.9em; }
+@container (min-width:560px) {
+  .native-pixels.four-planes { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
 .scene-scales { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .scene-inspector .scene-scales p { color: var(--muted); font-size: .77rem; margin: 0; }
 .scene-scales b { font: .76rem var(--mono); color: #bf9af9; }

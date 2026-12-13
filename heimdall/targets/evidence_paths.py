@@ -42,6 +42,17 @@ def evidence_paths(result: dict) -> list[dict]:
             f"{len(sat)} of {len(measured)} measured images have saturation or non-linearity flags{detectors}.",
             "Check the flagged pixels near the source. Try a less affected detector before adding visits at this wavelength.",
             "observation", "Inspect a flagged exposure", sat[0].get("obs_id"))
+    for b in (var.get("signed_repeats") or {}).get("bands") or []:
+        test = (b.get("estimate") or {}).get("pixel_stress") or {}
+        if b.get("status") != "CHECK_PIXELS" or test.get("coverage") != "COMPLETE":
+            continue
+        example = test["inspect"]
+        before, after = test["reference"]["snr"], example["snr"]
+        add("pixel_dependence", f"Check the {b['minimum_um']:.4f} µm reading",
+            f"{test['reason']} Combined local S/N {before:.2f} → {after:.2f}.",
+            "Inspect the marked pixel and the other visits. Compare the exposure with an independent image.",
+            "repeat_pixel", "Trace the pixel on the sky", b["band_id"])
+        break
     checks = var.get("image_checks") or {}
     flagged = [x for x in checks.get("rows") or [] if x.get("held") and x.get("reasons")]
     if flagged:

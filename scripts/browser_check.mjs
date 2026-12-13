@@ -15,6 +15,7 @@ const CHROME = arg("--chrome", "/Applications/Google Chrome.app/Contents/MacOS/G
 const WRITES = process.argv.includes("--writes"); // write-path checks (review notes); use only against a throwaway state
 const SCENE = arg("--scene-version", ""); // a pinned investigation with several fitted local images
 const REPEATS = arg("--repeat-version", ""); // at least two measured repeat bands with matched sky controls
+const PIXELS = arg("--pixel-version", ""); // a band with a threshold-crossing omission and a native grid
 // --job-flow: the full durable-job journey through the UI (submit -> queued without worker -> reload/reconnect -> worker started
 // by this script with the inherited HEIMDALL_* environment -> completion -> result displayed -> a second job cancelled).
 // Only for a disposable state: it queues real jobs and starts a worker for whatever state the environment names.
@@ -623,6 +624,50 @@ try {
     await waitFor(`document.querySelector("[data-series-picker]")?.value === ${JSON.stringify(band)}`);
     await shot("passband-probe");
     return band;
+  });
+  if (PIXELS) await check("pixel omissions link the exact sample across visits, sky and refit windows",async()=>{
+    const before=posts.length;
+    await go("/?version="+encodeURIComponent(PIXELS));
+    await waitFor('document.querySelector("[data-action=repeat-band]") && document.querySelector("[data-id=pixel_dependence]")');
+    await click("[data-action=repeat-band]");
+    await waitFor('document.querySelector("#chart .pixel-summary [data-action=repeat-inspect]")');
+    const obs=await evaluate('return document.querySelector("#chart .pixel-summary [data-action=repeat-inspect]").dataset.id');
+    assert(await evaluate('return document.querySelectorAll("#chart .pixel-distribution rect").length>0'),"omission counts missing");
+    await evaluate('document.querySelector("#chart .pixel-summary").scrollIntoView({block:"center"})');
+    await sleep(210);await shot("omission-plot");
+    await evaluate(`const op=window.open.bind(window); window.open=(...args)=>(window.pixelChart=op(...args));
+      document.querySelector("#open-measurements-window").click();window.open=op;`,true);
+    await waitFor('window.pixelChart?.document.querySelector("[data-action=repeat-pixel]")');
+    await evaluate('window.pixelChart.document.querySelector("[data-action=repeat-pixel]").click()');
+    await waitFor('document.querySelector("#native-layer").dataset.patch==="omission" && !document.querySelector("#dive-pointer").hidden');
+    const ref=await text("[data-trace=step]");
+    assert(ref.includes("Band S/N") && ref.includes("omissions"),"omission coverage not shown");
+    assert((await text("[data-trace=source]"))===obs,"incorrect marker exposure");
+    assert((await text("[data-trace=run]"))==="Play","direct inspection should stay paused");
+    await sleep(310);await shot("omission-sky");
+    await evaluate(`const op=window.open.bind(window); window.open=(...args)=>(window.pixelWindow=op(...args));
+      document.querySelector("[data-trace=go]").click();window.open=op;`,true);
+    await waitFor('window.pixelWindow?.document.querySelector("[data-stamp=omission]")');
+    const current=await evaluate('const d=window.pixelWindow.document; return [d.querySelector("[data-pixel-effect]").textContent,d.querySelector("[data-scene]").dataset.scene,d.querySelector("[data-scene]").dataset.pixel]');
+    assert(current[1]===obs && ref.startsWith(current[0]),"wrong pixel or fit in the linked window");
+    await evaluate('const d=window.pixelWindow.document;d.querySelector("[data-stamp=omission]").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));');
+    await waitFor('window.pixelWindow.document.querySelector("[data-scene]").dataset.pixel!=='+JSON.stringify(current[2]));
+
+    await click("[data-trace=close]");
+    await click("#finding-dismiss");
+    await click("[data-panel=investigations]");
+    await click("#tab-answer");
+    await waitFor('document.querySelector("[data-id=pixel_dependence]")');
+    await click("[data-id=pixel_dependence]");
+    await waitFor('document.querySelector("#native-layer").dataset.patch==="omission"');
+    await click("[data-panel=objects]");
+    await waitFor('!document.querySelector("#native-layer").dataset.patch');
+    await click('[data-action=target][data-id="NASA-01"]');
+    await waitFor('window.pixelWindow.document.querySelector(".record-kind")?.textContent.includes("tinv:NASA-01") && !window.pixelChart.document.querySelector(".pixel-summary")');
+    assert(!await evaluate('return !!window.pixelWindow.document.querySelector("[data-stamp=omission]")'),"pixel map survived target change");
+    await evaluate("window.pixelWindow.close();window.pixelChart.close()");
+    assert(posts.length===before,"pixel inspection submitted data");
+    return obs;
   });
   if (REPEATS) await check("Deep Dive projects the local model, steps through residuals and returns control", async () => {
     const before=posts.length;

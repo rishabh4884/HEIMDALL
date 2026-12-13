@@ -1,5 +1,6 @@
 import { h, number } from "./records.js";
 import { sightline, tracePlan } from "./trace-plan.js";
+import { effectCaption } from "./pixel-effects.js";
 
 const reduce=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
 const tick=()=>new Promise(requestAnimationFrame);
@@ -132,14 +133,15 @@ export function diveTrace({sky,native,state,root,tag,pointer,available,openPanel
       available.focus({preventScroll:true});
     }
   }
-  function start() {
+  function start(overlay=null) {
     const focus=state.reviewFocus;
     const steps=tracePlan(state.doc,focus);
-    if (steps.length<2) return;
+    const initial=overlay?steps.findIndex(s=>s.overlay===overlay):0;
+    if (steps.length<2 || initial<0) return false;
     stop();
     openPanel("none");
     const mosaic=document.getElementById("native-layer").dataset.mode==="mosaic";
-    trace={steps,focus,id:focus.flag.id,index:0,playing:!reduce(),camera:{...sky.view},mosaic};
+    trace={steps,focus,id:focus.flag.id,index:initial,playing:!overlay && !reduce(),camera:{...sky.view},mosaic};
     if (mosaic) native.image();
     document.getElementById("finding-anchor").hidden=true;
     document.getElementById("comparison-stars").hidden=true;
@@ -149,7 +151,8 @@ export function diveTrace({sky,native,state,root,tag,pointer,available,openPanel
     root.querySelector("[data-stops]").innerHTML=steps.map((s,i)=>
       `<button type="button" data-index="${i}" data-kind="${h(s.overlay||"sky")}">${h(s.name)}</button>`).join("");
     by("run").focus({preventScroll:true});
-    show(0);
+    show(initial);
+    return true;
   }
   async function show(index) {
     const t=trace,step=t?.steps[index];
@@ -219,7 +222,8 @@ export function diveTrace({sky,native,state,root,tag,pointer,available,openPanel
     holding=false;
     const overlay=t.patch;
     const unavailable=step.overlay && !overlay;
-    by("unit").textContent=overlay?`${step.name} · ${overlay.n}×${overlay.n} · ${step.overlay==="residual"?"±5σ · blue + / violet −":"±"+number(overlay.scale,4)+" MJy/sr · asinh"} · hatched pixels excluded`:
+    by("unit").textContent=overlay?.effects?effectCaption(overlay.effects)+" · hatched pixels excluded":
+      overlay?`${step.name} · ${overlay.n}×${overlay.n} · ${step.overlay==="residual"?"±5σ · blue + / violet −":"±"+number(overlay.scale,4)+" MJy/sr · asinh"} · hatched pixels excluded`:
       unavailable?"Saved values only · verified overlay unavailable":step.label;
     by("step").textContent=step.detail;
     position(true);
@@ -241,7 +245,7 @@ export function diveTrace({sky,native,state,root,tag,pointer,available,openPanel
     }
     if (action==="go") {
       pause();
-      if (step.overlay) return fits(trace.id);
+      if (step.overlay) return fits(trace.id,step.pixel);
       const id=trace.id;
       stop(false);
       if (step.pair) pair(step.pair);
@@ -251,7 +255,7 @@ export function diveTrace({sky,native,state,root,tag,pointer,available,openPanel
     pause();
     show(action==="prev"?index-1:action==="next"?index+1:Number(b.dataset.index));
   });
-  available.addEventListener("click",start);
+  available.addEventListener("click",()=>start());
   document.getElementById("native-layer").addEventListener("click",e=>{
     const action=e.target.closest("button")?.dataset.native;
     if (trace && ["mosaic","frame","retry","inspect"].includes(action)) stop();
@@ -269,5 +273,5 @@ export function diveTrace({sky,native,state,root,tag,pointer,available,openPanel
   },{capture:true,passive:true});
   window.addEventListener("blur",()=>{if (trace) pause();});
   document.addEventListener("visibilitychange",()=>{if (document.hidden && trace) pause();});
-  return {stop,mark,pause,position,refresh,pulse,active:()=>!!trace,busy:()=>holding};
+  return {start,stop,mark,pause,position,refresh,pulse,active:()=>!!trace,busy:()=>holding};
 }

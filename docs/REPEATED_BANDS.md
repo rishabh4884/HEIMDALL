@@ -76,3 +76,11 @@ Run `PYTHONPATH=. python3 scripts/validate_pixel_stress.py --trials 500 --seed 1
 | Unrelated 7σ light at the same position | 498 | 4 | 0 | 2 | 492 |
 
 The 219 marginal precision cases motivated the advisory treatment. Even a real steady source can trigger a warning, especially with undersampling. Unrelated light with the exact same profile and position is indistinguishable in this test. These counts describe this simulation only.
+
+### Inspecting a pixel and its visits
+
+1. In **Investigation → Quick answer** use **Trace the pixel on the sky** for a flagged band. Alternatively open **Measurements → Repeated bands**, choose the wavelength and use **Trace pixel**. The same action works in the linked Measurements window. A filter hiding an input suppresses the combined plot until cleared.
+2. The distribution counts one fit per omission. Height uses log(1 + count) so a single unusual outcome remains visible beside many similar results. The blue line marks the reference and the violet dot marks the inspected omission. The table gives the flux, uncertainty, χ², degrees of freedom and error scale on both sides of that operation.
+3. The trace opens paused on **Pixel test**. Each cell shows the signed change of combined S/N when that native sample is removed. Hover for the actual S/N before and after. The marked pixel is the one behind the review reason. Compare **Observed**, **Model** and **Residual** without changing the image. The greatest flux shift and the largest change in combined S/N need not occur at the same location.
+4. **Open pixel fits** shows the same pixel in the linked inspector. Point or use arrow keys to inspect another pixel. The fourth grid displays the change in the repeated band if a matching complete grid is available. Otherwise it displays the single local fit's response when recorded. Diamonds show threshold crossings. The readout includes the refitted uncertainty and the fraction of local flux information lost. The original measurements and masks are unchanged.
+5. **Repeats → Open matched visits** returns to the observed epochs. Inspect the other visits and compare independent survey data. Do not remove a sample solely because doing so favours a preferred interpretation.

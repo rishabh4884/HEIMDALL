@@ -1,5 +1,6 @@
 // Display only. Pixel fits, units, offsets, exclusions and influence come from the investigation.
 import { action, details, facts, finite, group, h, list, number, para, stack, table } from "./records.js";
+import { pixelEffects, pixelEffectText, effectCaption } from "./pixel-effects.js";
 
 const bands = [["data_mjy_sr","Observed"],["fitted_mjy_sr","Local model"],["residual_sigma","Residual"]];
 const signals = {
@@ -51,11 +52,12 @@ export function sceneColor(value, scale, residual) {
   return `rgb(${[12,15,26].map((v,i) => Math.round(v+t*(tone[i]-v))).join(",")})`;
 }
 
-function stampPanel(stamp, [type,name], scale, focus) {
+function stampPanel(stamp, [type,name], scale, focus, effects=null) {
   const residual = type === "residual_sigma", n = stamp.size;
-  const cells = stamp[type].map((v,i) => {
+  const cells = (effects?.change||stamp[type]).map((v,i) => {
     const x = i%n, y = n-1-Math.floor(i/n);
-    return `<rect x="${x}" y="${y}" width="1" height="1" fill="${sceneColor(v,residual?5:scale,residual)}"/>` +
+    return `<rect x="${x}" y="${y}" width="1" height="1" fill="${sceneColor(v,residual?5:scale,residual||!!effects)}"/>` +
+      (effects?.crosses.includes(i) ? `<path class="crossing" d="M${x+.5} ${y+.15}l.35 .35-.35 .35-.35-.35Z"/>` : "") +
       (finite(v) ? "" : `<path class="omitted" d="M${x} ${y}l1 1m0-1l-1 1"/>`);
   }).join("");
   return `<figure><figcaption>${name}</figcaption>
@@ -114,9 +116,14 @@ export function scenePanel(doc, m, detached=false) {
   if (!stamp) return why || s?.reason ? group("Image checks", why + para(s?.reason)) : "";
   const expected = Math.round(stamp.y-stamp.bottom)*stamp.size + Math.round(stamp.x-stamp.left);
   const focus = scenePixel(stamp,expected);
+  const effects=pixelEffects(doc,m);
+  const influence=effects?stampPanel(stamp,["omission",effects.combined?"Band Δ S/N":"Fit Δ S/N"],effects.scale,focus,effects):"";
   const scale = Math.max(1e-8, ...stamp.data_mjy_sr.concat(stamp.fitted_mjy_sr).filter(finite).map(Math.abs));
   const probes = `<div class="pixel-tools"><button type="button" data-probe="${expected}">Target</button>
     <button type="button" data-probe="${s.most_influential_pixel.index}">Most influential pixel</button>
+    ${effects?`<button type="button" data-probe="${effects.weakest}">Lowest ${effects.combined?"band":"fit"} S/N</button>
+      <button type="button" data-probe="${effects.strongest}">Highest S/N</button>
+      <button type="button" data-probe="${s.pixel_omissions.max_loss_index}">Largest precision loss</button>`:""}
     ${s.neighbours.map((source,i) => {
       const x = Math.round(source.x-stamp.left), y = Math.round(source.y-stamp.bottom);
       return x>=0 && y>=0 && x<stamp.size && y<stamp.size ? `<button type="button" data-probe="${y*stamp.size+x}" title="Gaia DR3 ${h(source.gaia_source_id)}">Star ${i+1}</button>` : "";
@@ -125,15 +132,18 @@ export function scenePanel(doc, m, detached=false) {
     <header><h3>${check?.held?.length ? "Brightness withheld" : "Local image fit"}</h3>
     ${detached ? "" : `<button type="button" class="text-button" data-scene-open>Open linked window ↗</button>`}</header>
     ${why || para(list(s.flags).map(signal).join(" · "))}
-    <div class="native-pixels">${bands.map(b => stampPanel(stamp,b,scale,focus)).join("")}</div>
+    <div class="native-pixels${effects?" four-planes":""}">${bands.map(b => stampPanel(stamp,b,scale,focus)).join("")}${influence}</div>
     <div class="scene-scales">${para(`Background removed · observed and model share asinh ±${number(scale,4)} MJy/sr. Native detector axes.`)}
       <p>Residual and sky grid <b>−5σ</b> <i></i> <b>+5σ</b></p></div>
-    <output aria-live="off">${h(pixelDescription(stamp,expected))}</output>${probes}
+    ${effects?`<p class="omission-key">${h(effectCaption(effects))} · One pixel removed per fit. ${effects.crosses.length?`◇ ${effects.crosses.length} of ${effects.count} cross S/N 3.`:`All ${effects.count} stay on the same side of S/N 3.`}</p>`:""}
+    <output aria-live="off">${h(pixelDescription(stamp,expected))}</output>
+    ${effects?`<p data-pixel-effect>${h(pixelEffectText(effects,expected))}</p>`:""}${probes}
     <div class="scene-inference"><div>${modelPanel(m)}</div><div>${gridPanel(s)}</div></div>
     <p class="compact" data-popup-message role="status"></p></section>`;
 }
 
 export function bindPixels(root, getDoc, open, probe) {
+  let previous=null, effects=null, record=null;
   function set(panel, index, keyboard=false) {
     const m = list(getDoc()?.measurements).find(r => r.obs_id === panel.dataset.scene);
     const stamp = m?.local_scene?.stamp;
@@ -146,6 +156,14 @@ export function bindPixels(root, getDoc, open, probe) {
     const out = panel.querySelector("output");
     out.setAttribute("aria-live", keyboard ? "polite" : "off");
     out.textContent = pixelDescription(stamp,index);
+    const extra = panel.querySelector("[data-pixel-effect]");
+    if (extra) {
+      if (previous!==m || record!==getDoc()) {
+        previous=m; record=getDoc(); effects=pixelEffects(record,m);
+      }
+      extra.setAttribute("aria-live",keyboard?"polite":"off");
+      extra.textContent=pixelEffectText(effects,index);
+    }
   }
   function point(e) {
     const svg = e.target.closest("[data-stamp]");
@@ -175,4 +193,5 @@ export function bindPixels(root, getDoc, open, probe) {
       e.preventDefault(); e.stopPropagation(); set(panel,next[e.key],true);
     }
   });
+  return set;
 }

@@ -1,5 +1,6 @@
 import { finite, list, number } from "./records.js";
 import { scenePixel } from "./scene-view.js";
+import { pixelEffects, pixelEffectText } from "./pixel-effects.js";
 
 const radians=Math.PI/180;
 const valid=p=>finite(p?.ra_deg)&&finite(p?.dec_deg)&&p.ra_deg>=0&&p.ra_deg<360&&Math.abs(p.dec_deg)<=90;
@@ -63,6 +64,15 @@ export function tracePlan(doc,focus) {
     out.push({name:"Residual",label:pixel?"Largest effect on flux":"Fit residuals",overlay:"residual",anchor:origin,span,pixel,
       detail:pixel?`Omitting pixel (${pixel.x}, ${pixel.y}) gives ${rounded(omit.flux_without_ujy,"")}${error} µJy. Shift ${number(omit.max_change_sigma,2)}σ using the original error. Pixel residual ${number(pixel.residual)}σ.`:
         "Residual is observed minus fitted light in detector noise units. Check surrounding structure."});
+    const effects=pixelEffects(doc,m);
+    if (effects) {
+      const i=effects.highlight, sample=scenePixel(stamp,i);
+      const crosses=effects.crosses.length;
+      const explanation=crosses ? `S/N 3 crossed in ${crosses} of ${effects.count} omissions here.` :
+        `All ${effects.count} omissions here stay on the same side of S/N 3.`;
+      out.push({name:"Pixel test",label:`Omit (${sample.x}, ${sample.y})`,overlay:"omission",anchor:origin,span,pixel:sample,
+        detail:pixelEffectText(effects,i)+". "+explanation});
+    }
   }
   const controls=list(focus.stars).filter(s=>valid(s.position));
   for (const star of controls) {
@@ -99,14 +109,19 @@ export function tracePlan(doc,focus) {
 export function repeatFindings(doc) {
   const measurements=new Map(list(doc?.measurements).map(m=>[m.obs_id,m]));
   return list(doc?.analyses?.variability?.signed_repeats?.bands).flatMap(b=>{
-    const m=list(b.rows).map(r=>measurements.get(r.obs_id)).find(q=>q?.local_scene?.stamp && valid(q.expected));
+    const p=b.estimate?.pixel_stress;
+    const candidates=list(b.rows).map(r=>measurements.get(r.obs_id)).filter(q=>q?.local_scene?.stamp && valid(q.expected));
+    const m=candidates.find(q=>q.obs_id===p?.inspect?.obs_id)||candidates[0];
     if (!m || b.n_epochs<2) return [];
     const anchor=point(m.expected);
-    const tag={REPEAT_SIGNAL:"Repeated positive fit",CHECK_VISITS:"Visit-dependent fit",CONDITIONAL_LIMIT:"Conditional bound",
+    const tag={CHECK_PIXELS:"Sensitive to one pixel",REPEAT_SIGNAL:"Repeated positive fit",CHECK_VISITS:"Visit-dependent fit",CONDITIONAL_LIMIT:"Conditional bound",
       WITHHELD:"Combined fit withheld",REVIEW:"Fit needs review"}[b.status] || "Repeated band";
     const count=`D${b.detector} · ${number(b.minimum_um,4)}–${number(b.maximum_um,4)} µm · ${b.n_epochs} visits`;
     return [{kind:"observation",id:m.obs_id,band:b.band_id,anchor:{...anchor,label:doc.reference?.status==="COORDINATE_ONLY"?"Requested sky position":"Predicted target position"},
       camera:{...anchor,span:.12},title:tag+" · "+count,detail:list(b.reasons)[0]||"Inspect the fits at both times.",
       detector:m.detector,wavelength:m.wavelength_um,status:b.status}];
-  }).sort((a,b)=>Number(b.status==="REPEAT_SIGNAL")-Number(a.status==="REPEAT_SIGNAL"));
+  }).sort((a,b)=>{
+    const priority={CHECK_PIXELS:2,REPEAT_SIGNAL:1};
+    return (priority[b.status]||0)-(priority[a.status]||0);
+  });
 }
