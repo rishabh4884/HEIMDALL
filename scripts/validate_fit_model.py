@@ -51,13 +51,21 @@ def outer_test(groups):
                 expected = pred[0] if pred else raw
                 xs = [train[obs][s].x for _, s, _ in peers]
                 supported = min(xs) <= p.x <= max(xs)
+                pooled = median(y for _, _, y in peers)
+                use_pool = pred is None and supported and len(peers) >= 5
+                candidate = pooled if use_pool else expected
                 rows.append(
                     {
                         "star": held,
                         "decision": model["status"] if pred else "NEAREST_THREE",
                         "nearest": abs(raw - p.y),
                         "selected": abs(expected - p.y),
-                        "median": abs(median(y for _, _, y in peers) - p.y),
+                        "median": abs(pooled - p.y),
+                        "candidate": abs(candidate - p.y),
+                        "candidate_pooled": use_pool,
+                        "candidate_flag": supported
+                        and p.y - candidate >= math.log(2.0)
+                        and p.y > max(y for _, _, y in peers[:3]),
                         "supported": supported,
                         "raw_flag": p.y - raw >= math.log(2.0) and p.y > max(y for _, _, y in peers[:3]),
                         "flag": supported
@@ -71,7 +79,7 @@ def outer_test(groups):
 def summary(rows):
     counts = Counter(row["decision"] for row in rows)
     per_star = defaultdict(list)
-    scores = ["nearest", "median", "selected"]
+    scores = ["nearest", "median", "selected", "candidate"]
     for row in rows:
         if "selected" in row:
             per_star[row["star"]].append([row[k] for k in scores])
@@ -83,9 +91,13 @@ def summary(rows):
             median_absolute_log_error=dict(zip(scores, np.median(errors, axis=0).tolist())),
             mean_star_error=dict(zip(scores, np.mean(errors, axis=0).tolist())),
             review_flags=sum(r.get("flag", False) for r in rows),
+            candidate_flags=sum(r.get("candidate_flag", False) for r in rows),
+            candidate_pooled=sum(r.get("candidate_pooled", False) for r in rows),
             baseline_flags=sum(r.get("raw_flag", False) for r in rows),
             bracketed=sum(r.get("supported", False) for r in rows),
-            changed_only_mean_absolute_log_error={k: sum(r[k] for r in affected) / len(affected) for k in scores}
+            changed_only_mean_absolute_log_error={
+                k: sum(r[k] for r in affected) / len(affected) for k in scores
+            }
             if affected
             else None,
         )
@@ -105,7 +117,12 @@ def simulate(trials, seed):
             for image in range(count):
                 x = brightness + rng.normal(0.0, 0.12, n)
                 slope = 1.4 if mode == "trend" else rng.uniform(0.0, 1.8) if mode == "unstable" else 0.0
-                y = (x - math.log(60.0)) * slope + star_offset + rng.normal(0.0, 0.12, n) + rng.normal(0.0, 0.3)
+                y = (
+                    (x - math.log(60.0)) * slope
+                    + star_offset
+                    + rng.normal(0.0, 0.12, n)
+                    + rng.normal(0.0, 0.3)
+                )
                 series.append(
                     {
                         "obs_id": str(image),
@@ -130,6 +147,30 @@ def simulate(trials, seed):
     return results
 
 
+def field_summary(fields, seed=77293861, resamples=20000):
+    """Paired resampling of whole directions. Do not count images as independent trials."""
+    scores = [f["mean_star_error"] for f in fields.values() if f["stars_scored"]]
+    if not scores:
+        return {"scored_fields": 0}
+    means = {name: float(np.mean([s[name] for s in scores])) for name in scores[0]}
+    delta = np.asarray([s["candidate"] - s["selected"] for s in scores])
+    result = {
+        "scored_fields": len(scores),
+        "mean_field_error": means,
+        "candidate_minus_selected": float(delta.mean()),
+        "better_fields": int(np.count_nonzero(delta < 0)),
+        "worse_fields": int(np.count_nonzero(delta > 0)),
+    }
+    if len(scores) > 1:
+        replicates = np.random.default_rng(seed).choice(delta, (resamples, len(scores))).mean(axis=1)
+        result.update(
+            seed=seed,
+            resamples=resamples,
+            paired_field_interval_95=np.quantile(replicates, [0.025, 0.975]).tolist(),
+        )
+    return result
+
+
 def archive(directory):
     all_rows = []
     result = {}
@@ -144,7 +185,7 @@ def archive(directory):
         all_rows.extend(rows)
     if not result:
         raise ValueError("No investigation JSON containing measurements in this directory")
-    return {"fields": result, "combined": summary(all_rows)}
+    return {"fields": result, "combined": summary(all_rows), "directions": field_summary(result)}
 
 
 if __name__ == "__main__":

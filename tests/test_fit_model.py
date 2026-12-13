@@ -104,7 +104,8 @@ class FitModelTests(unittest.TestCase):
         self.assertEqual(len(r["skipped"]), 3)
         self.assertEqual(r["learning"]["models"][0]["n_stars"], 10)
         self.assertFalse(
-            {"100", "101", "102", "103", "104"} & {fold["star"] for fold in r["learning"]["models"][0]["folds"]}
+            {"100", "101", "102", "103", "104"}
+            & {fold["star"] for fold in r["learning"]["models"][0]["folds"]}
         )
         self.assertFalse(any(row["obs_id"] == "image0" for row in r["learning"]["field_checks"]))
 
@@ -149,3 +150,21 @@ class FitModelTests(unittest.TestCase):
         self.assertGreater(out["decisions"]["NEAREST_THREE"], 0)
         self.assertGreater(out["decisions"]["USE_TREND"], 0)
         self.assertLess(out["mean_star_error"]["selected"], out["mean_star_error"]["nearest"])
+
+    def test_independent_directions_get_equal_weight_in_model_comparison(self):
+        from scripts.validate_fit_model import field_summary
+
+        empty = {"stars_scored": 0}
+        self.assertEqual(field_summary({"empty": empty}), {"scored_fields": 0})
+        fields = {
+            "empty": empty,
+            "rich": {"stars_scored": 100, "mean_star_error": {"selected": 1.0, "candidate": 0.5}},
+            "sparse": {"stars_scored": 3, "mean_star_error": {"selected": 0.25, "candidate": 0.75}},
+        }
+        stats = field_summary(fields)
+        self.assertEqual(stats["scored_fields"], 2)
+        self.assertEqual(stats["candidate_minus_selected"], 0.0)
+        self.assertEqual(stats["better_fields"], 1)
+        self.assertEqual(stats["worse_fields"], 1)
+        self.assertEqual(stats["paired_field_interval_95"], [-0.5, 0.5])
+        self.assertEqual(stats, field_summary(fields))
