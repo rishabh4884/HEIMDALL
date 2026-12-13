@@ -20,11 +20,12 @@ import math
 
 from ..pipeline.results import canonical_hash
 
-CLAIMS_SCHEMA = "heimdall.claims/1.0"
 from .neighbours import gaia_only_blend_exclusion
+from .evidence_paths import evidence_paths
 from .motion import legacy_coordinate_fit
 
-CLAIMS_METHOD_VERSION = "1.4.0"  # 1.3.0: method validation sets strength/wording; unvalidated DETECTION -> CANDIDATE; claim-derived quick answer. Earlier:  # 1.1.0: analysis-specific artefact gate; 1.2.0: complete expected-hypothesis accounting, evidence/provenance/uncertainty audits
+CLAIMS_SCHEMA = "heimdall.claims/1.0"
+CLAIMS_METHOD_VERSION = "1.5.0"  # Gated workbench reading and version-specific paths alongside the original claim record.
 
 # What each analysis verdict may claim. Strength order (strongest first) is used for downgrades.
 MOTION_CLAIMS = {
@@ -314,6 +315,33 @@ def quick_answer(head: dict | None, name: str | None) -> str:
     return f"{name}: {lead} -- {head['statement']}" + (f" Not established: {tail[0]}." if tail else "")
 
 
+def reading(head: dict | None, result: dict) -> dict | None:
+    """Compact reading for the workbench. The gated claim remains the only source of an interpretation."""
+    if not head:
+        return None
+    assessment = head["claim_type"]
+    kind = head["analysis"]
+    title = {"motion": "Apparent motion", "variability": "Brightness over time",
+             "coverage": "Observation coverage", "execution": "Acquisition"}.get(kind, "Result")
+    text = head["statement"]
+    if head.get("gate", {}).get("failed_required") and head.get("downgraded_from"):
+        text = "The recorded evidence checks could not support the original interpretation. Inspect the failed checks before using the result."
+    elif assessment == "CANDIDATE":
+        text = "The measurements flag a candidate for review. This method still needs independent validation on real observations."
+    elif assessment == "NOT_ASSESSABLE" and kind == "motion":
+        m = ((result.get("analyses") or {}).get("motion") or {})
+        if m.get("n_usable") is not None and m.get("n_images") is not None:
+            text = f"{m['n_usable']} of {m['n_images']} positions passed the motion cuts. The usable visits cannot constrain a motion fit."
+    elif assessment == "NOT_ASSESSABLE" and kind == "variability":
+        text = "No wavelength band has enough comparable readings across visits to test for a change in brightness."
+    elif head.get("strength") == "PROVISIONAL_UNVALIDATED_METHOD":
+        title += " · provisional"
+        text = text.removeprefix("Provisional (method not validated on real data): ")
+    return {"title": title, "text": text, "claim_id": head["claim_id"], "claim_type": assessment,
+            "scope": "The method still needs independent validation on real observations." if head.get("strength") == "PROVISIONAL_UNVALIDATED_METHOD"
+            and assessment != "CANDIDATE" else None}
+
+
 def build_claims(result: dict) -> dict:
     """Claims for a saved ``heimdall.target_investigation/1.0`` document (pure function)."""
     target = (result.get("target") or {}).get("target_id")
@@ -345,6 +373,8 @@ def build_claims(result: dict) -> dict:
             "saved_quick_answer": (result.get("conclusion") or {}).get("quick_answer"),
             "quick_answer_source": "regenerated from the admissible headline claim (the saved text is kept for reference and is not authoritative)",
             "headline_claim": head["claim_id"] if head else None, "claims": claims,
+            "reading": reading(head, result),
+            "evidence_paths": evidence_paths(result),
             "next_discriminating_steps": sorted(set(nxt))[:5],
             "traversal": "quick_answer -> headline_claim -> claims[].evidence_refs (JSON paths in the investigation) -> measurements[] -> "
                          "products[] (sha256, access_reference) -> input_manifest (when present)",

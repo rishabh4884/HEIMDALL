@@ -1,0 +1,103 @@
+"""Evidence-specific checks that can be opened without starting a new analysis.
+
+Keep these separate from admissible claims. A suggested comparison is never evidence for its own premise.
+"""
+
+from __future__ import annotations
+
+from .neighbours import assess_neighbours
+
+
+def evidence_paths(result: dict) -> list[dict]:
+    """Produce ordered inspection paths with references to *this* investigation only."""
+    paths = []
+    rows = result.get("measurements") or []
+    measured = [m for m in rows if m.get("status") == "MEASURED"]
+    sat = [m for m in measured if m.get("saturation_risk")]
+    reference = result.get("reference") or {}
+    analyses = result.get("analyses") or {}
+    motion, var = analyses.get("motion") or {}, analyses.get("variability") or {}
+    field = result.get("field_catalogue") or {}
+    blind = result.get("blind_pipeline") or {}
+    selection = result.get("selection") or {}
+    local = result.get("data_origin") == "SYNTHETIC" or (result.get("discovery") or {}).get("source_id") == "local-fits"
+    source = result.get("investigation_id")
+
+    def add(problem, title, why, check, kind, link, ref=None):
+        paths.append({"problem": problem, "title": title, "finding": why, "test": check,
+                      "destination": kind, "label": link, "ref": ref, "from_investigation": source})
+
+    if (result.get("status") or {}).get("execution") == "BLOCKED":
+        add("blocked", "Acquisition stopped", (result.get("status") or {}).get("reason", "No usable result."),
+            "Check the failure record before requesting data again.", "provenance", "Inspect the failed inputs")
+    if reference.get("status") in {"UNRESOLVED", "AMBIGUOUS"}:
+        add("identity", "Resolve the source identity", reference.get("reason") or "The catalogue does not identify a unique source.",
+            "Check the candidate positions and proper motions before assigning any measurements to a named object.",
+            "reference", "Inspect catalogue candidates")
+    if sat and len(sat) * 2 >= len(measured):
+        d = sorted({m["detector"] for m in sat if m.get("detector")})
+        detectors = " on " + ", ".join(f"D{k}" for k in d) if d else ""
+        add("saturation", "Detector response limits this test",
+            f"{len(sat)} of {len(measured)} measured images have saturation or non-linearity flags{detectors}.",
+            "Check the flagged pixels near the source. Try a less affected detector before adding visits at this wavelength.",
+            "observation", "Inspect a flagged exposure", sat[0].get("obs_id"))
+    if field.get("status") in ("FAILED", "OFFLINE_NOT_CACHED"):
+        add("catalogue", "Field-star check missing", "The Gaia field query did not return a usable catalogue.",
+            "Registration and contamination remain uncertain. Check the catalogue response before attributing changes to the target.",
+            "reference", "Inspect the field query")
+    if var.get("verdict") == "SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS":
+        n = (var.get("control_reference") or {}).get("n_control_series_completed")
+        detail = f" Only {n} comparison series completed." if isinstance(n, int) and n < 5 else ""
+        add("systematics", "Check the field before attributing the change",
+            "A brightness change passed the formal threshold. Calibration or nearby light could still explain it." + detail,
+            "Compare the affected visits with field stars and check the image fit at the same wavelength.",
+            "review", "Inspect exposure quality and comparison stars")
+    if reference.get("status") == "COORDINATE_ONLY":
+        add("position", "Position-only measurement", "The input is a sky position without a secure catalogue track.",
+            "Check the field for nearby peaks before connecting measurements across visits. A stationary reference does not imply a stationary source.",
+            "reference", "Inspect the position and catalogue search")
+    if motion.get("verdict") == "NOT_ASSESSABLE" and measured:
+        m, epochs = motion.get("n_usable"), motion.get("n_epochs")
+        detail = (f"{m} usable positions across {epochs} epochs." if m is not None and epochs is not None
+                  else "Too few positions or too short a time span for the fit.")
+        excluded = [e for e in motion.get("excluded") or [] if isinstance(e, dict) and e.get("obs_id")]
+        add("motion_sampling", "Check the motion baseline", detail,
+            "Inspect rejected centroids and the gap between usable visits. A longer span helps only if both endpoints are measurable.",
+            "observation" if excluded else "chart", "Inspect an excluded centroid" if excluded else "Inspect observation times",
+            excluded[0]["obs_id"] if excluded else "observations")
+    if var.get("verdict") in {"NOT_ASSESSABLE", "NO_SIGNIFICANT_VARIABILITY"} and measured:
+        n = var.get("n_points_usable", 0)
+        testable = var.get("verdict") == "NO_SIGNIFICANT_VARIABILITY"
+        detail = (f"{n} usable brightness measurements. No comparable series passed the change threshold." if testable else
+                  f"{n} usable brightness measurements. No matching band had enough comparable visits.")
+        add("cadence", "Check the observing cadence" if n else "No usable brightness samples", detail,
+            "Test which changes the actual visit times could reveal." if n else "Inspect the image flags before trying a different band.",
+            "sensitivity" if n else "evidence", "Test a period and amplitude" if n else "Inspect observation flags")
+    nearby = assess_neighbours(result)
+    if nearby["bright_neighbours"] or nearby["n_missing_ratios"]:
+        m = next((m for m in measured if m.get("contamination")), None)
+        if m:
+            add("blend", "Check for blended light", nearby["summary"],
+                "Inspect nearby sources in the footprint. Optical brightness does not predict the infrared flux ratio.",
+                "observation", "Inspect the source footprint", m.get("obs_id"))
+    if blind.get("status") == "FAILED":
+        add("blind_failed", "Blind search unavailable", "The saved blind search failed. The targeted measurements are separate.",
+            "Check the recorded error. A new field search can test for sources without fixing the target position.",
+            "provenance", "Inspect the blind search record")
+    elif blind.get("run_id"):
+        counts = blind.get("blind_detection_near_expected_target") or {}
+        n, total = counts.get("n_with_blind_detection"), counts.get("n_images_covered")
+        summary = (f"The blind search found a nearby peak in {n} of {total} covered images." if total and n is not None
+                   else "A blind field search was recorded on the same exposures.")
+        add("blind", "Cross-check without a target prior", summary,
+            "Inspect the closest peaks and neighbouring sources. This search uses the same pixels and cannot independently confirm the target.",
+            "run", "Open the blind field", blind["run_id"])
+    exhausted = selection.get("n_selected") is not None and selection.get("n_available") == selection.get("n_selected")
+    if (not measured or exhausted) and not local:
+        add("coverage", "Check the wider sky" if not measured else "All indexed exposures selected",
+            "There are no measured images here." if not measured else "Raising the image cap alone cannot add observations in this selection.",
+            "Inspect the surrounding coverage and detector filters.", "coverage", "Open a coverage search")
+    if not paths and measured:
+        add("inspect", "Verify the measurement", f"{len(measured)} images contain a measurement.",
+            "Compare observations and check the quality of the image fits.", "review", "Inspect exposure quality")
+    return paths

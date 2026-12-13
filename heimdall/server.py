@@ -270,8 +270,6 @@ class Api:
                 return 200, self.versions(tid)
             if len(p) == 3 and p[2] == "followup":
                 from .followup import plan
-                if not tid.startswith("NASA-"):
-                    raise ApiError(400, "INPUT_INVALID", "follow-up planning is available for registered targets")
                 if not (self.targets_dir / tid / "latest.json").is_file():
                     raise ApiError(404, "NOT_FOUND", f"no saved investigation for {tid}")
                 return 200, plan(self.engine, tid, budget_products=int(_num(query, "budget_products", 0, 256, 32)))
@@ -292,6 +290,10 @@ class Api:
             doc = self.investigation_snapshot(p[1])
             if len(p) == 2:
                 return 200, doc
+            if p[2] == "followup":
+                from .followup import plan
+                return 200, plan(self.engine, doc["target"]["target_id"], snapshot=doc,
+                                 budget_products=int(_num(query, "budget_products", 0, 256, 32)))
             if p[2] == "exposure-review":
                 from .targets.exposure_review import review
                 return 200, review(doc)

@@ -305,6 +305,17 @@ input[aria-invalid=true] { border-color: #c0544c !important; }
 .followup, .job { border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
 .followup header, .job header { display: flex; justify-content: space-between; gap: 6px; align-items: center; flex-wrap: wrap; }
 .followup h4 { margin: 0; font-size: .88rem; }
+.next-checks { margin: 8px 0; padding: 4px 1px; }
+.quick-answer > p.compact { font-size: .82rem; }
+.next-checks h4 { margin: 0 0 4px; font-size: .96rem; color: var(--point); }
+.next-checks p { margin-bottom: 5px; }
+.next-checks article, .followup .stack, .followup header + p { margin-block: 6px; }
+.next-checks details { border: 0; }
+.next-checks article + article { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 10px; }
+.plan-budget { margin: 10px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: end; color: var(--muted); font-size: .85rem; }
+.plan-budget label { flex: 1; min-width: 86px; }
+.plan-budget span { line-height: 35px; }
+.plan-budget button { color: var(--ink); }
 h4 { margin: 10px 0 4px; font-size: .84rem; }
 fieldset { border: 1px solid var(--rule); border-radius: 6px; margin: 10px 0; padding: 6px 9px; }
 legend { font-size: .8rem; color: var(--muted); }

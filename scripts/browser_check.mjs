@@ -481,6 +481,28 @@ try {
     assert(/Limited by data/i.test(t), "LIMITED_BY_DATA not presented");
     return "ok";
   });
+  await check("evidence paths lead to a flagged image, source candidates and a version-specific plan", async () => {
+    const before = posts.length;
+    await go("/?target=NASA-01");
+    await waitFor('document.querySelector(\'[data-id="saturation"]\')');
+    await shot("saturated");
+    await click('#record [data-id="saturation"]');
+    await waitFor('location.search.includes("sel=observation")');
+    await go("/?target=NASA-03");
+    await click('#record [data-action="inspect-path"][data-id="identity"]');
+    await waitFor('document.querySelector("#record").textContent.includes("Catalogue candidates")');
+    await go("/?target=NASA-02");
+    await click('#record [data-action="inspect-path"][data-id="systematics"]');
+    await waitFor('document.querySelector("#trace-label").textContent.includes("exposure review")');
+    await go("/?target=NASA-01");
+    await click('#record [data-action="followup"]');
+    await waitFor('document.querySelector("#plan-budget")');
+    assert((await text("#record")).includes("Test unused detectors"), "no alternate detector path");
+    await shot("followup");
+    await evaluate('const f = document.querySelector("#plan-budget"); f.elements.budget.value=0; f.requestSubmit()');
+    await waitFor('document.querySelector("#plan-budget") && !document.querySelector(\'[data-action="followup-run"]\')');
+    assert(posts.length === before, "reading a plan or changing a budget queued a job");
+  });
   await check("all five NASA targets open through the common workflow", async () => {
     const out = [];
     for (const id of ["NASA-01", "NASA-02", "NASA-03", "NASA-04", "NASA-05"]) {

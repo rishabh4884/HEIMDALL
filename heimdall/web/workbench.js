@@ -11,7 +11,8 @@ import { allPlanes, exposurePlane, fractionalChannel, measurementMarks, planeInf
 import { buildEpochs, dwell, findEpoch, formatEpoch, gaps, positions } from "./timeline.js";
 import { TwinView } from "./twin.js";
 import { action, badge, details, empty, facts, finite, h, json, label, list, number, para, productFor, stack, svg, table, traceView } from "./records.js";
-import { answerPage, compareView, exposureReviewView, deeperPage, evidencePage, followupView, historyPage, jobView, rankingBenchmarkView, sensitivityView } from "./views.js";
+import { answerPage, compareView, exposureReviewView, deeperPage, evidencePage, historyPage, jobView, rankingBenchmarkView, sensitivityView } from "./views.js";
+import { followupView, inspectPath, referenceView, inputView } from "./evidence-paths.js";
 
 const $ = (id) => document.getElementById(id);
 const client = new ApiClient();
@@ -287,6 +288,8 @@ function fieldCenter() {
     return { ra, dec, radius: Math.max(.0026, spread * 1.6) };
   }
   if (finite(center?.ra_deg) && finite(center.dec_deg)) return { ra: center.ra_deg, dec: center.dec_deg, radius: .016 };
+  if (finite(doc.target?.seed_ra_deg) && finite(doc.target.seed_dec_deg))
+    return { ra: doc.target.seed_ra_deg, dec: doc.target.seed_dec_deg, radius: .05 };
   const t = state.targets.find((x) => x.target_id === (doc.target?.target_id || state.record?.id));
   return finite(t?.seed?.ra_deg) ? { ra: t.seed.ra_deg, dec: t.seed.dec_deg, radius: .07 } : null;
 }
@@ -752,7 +755,8 @@ function renderHeader() {
   const target = doc?.target || state.targets.find((t) => t.target_id === (r?.kind === "target" ? r.id : targetOfVersion(r?.id)));
   const runName = finite(doc?.request?.ra_deg) ? `Field ${number(doc.request.ra_deg, 5)}°, ${number(doc.request.dec_deg, 5)}°` : "Field run";
   $("title").textContent = r?.kind === "constellation" ? groupName(r.id) : target?.name || (doc?.run_id ? runName : r?.kind === "field" ? `Region ${r.field.ra.toFixed(4)}, ${r.field.dec >= 0 ? "+" : ""}${r.field.dec.toFixed(4)}` : "Explore the sky");
-  $("subtitle").textContent = r?.kind === "constellation" ? "IAU sky region · CDS VI/49" : doc?.investigation_id ? `${doc.investigation_id} · ${label(target?.category)}` : doc?.run_id ? "Saved SPHEREx blind field run" :
+  $("subtitle").textContent = r?.kind === "constellation" ? "IAU sky region · CDS VI/49" : doc?.investigation_id ? [label(target?.category),
+    finite(doc.cutout?.center_ra_deg) ? `${number(doc.cutout.center_ra_deg, 5)}°, ${number(doc.cutout.center_dec_deg, 5)}° · field centre` : ""].filter(Boolean).join(" · ") : doc?.run_id ? "Saved SPHEREx blind field run" :
     r?.kind === "field" ? "Coverage browsing (metadata only; no analysis)" : "Explore SPHEREx observations and trace findings to their evidence.";
   $("heading-chips").innerHTML = doc ? [badge(doc.data_origin === "REAL" ? "Real data (stored)" : doc.data_origin, doc.data_origin === "SYNTHETIC" ? "warn" : "good"),
     badge(doc.status?.execution ? `Run: ${label(doc.status.execution)}` : ""), badge(doc.status?.test_status ? `Test: ${label(doc.status.test_status)}` : "", "warn"),
@@ -791,6 +795,8 @@ function renderInspector() {
   else if (active) {
     root.innerHTML = hidden + (active.kind === "compare" ? (active.data ? (active.data.error ? empty(active.data.error, true) : compareView(active.data)) : empty("Comparing…"))
       : active.kind === "exposure-review" ? exposureReviewView(active.data, state.doc)
+      : active.kind === "source-identity" ? referenceView(state.doc)
+      : active.kind === "input-record" ? inputView(state.doc)
       : active.kind === "sensitivity" ? (active.data ? (active.data.error ? empty(active.data.error, true) : sensitivityView(active.data)) : empty("Calculating sensitivity…"))
       : active.kind === "followup" ? (active.data ? (active.data.error ? empty(active.data.error, true) : followupView(active.data)) : empty("Loading follow-up plan…"))
       : traceView(state, active));
@@ -1428,11 +1434,11 @@ function regionDialog(category = "field", controls = null) {
     <div class="form-actions"><button class="primary" type="submit">Continue</button></div></form>`, "region");
 }
 
-async function submit(path, body, labelText) {
+async function submit(path, body, labelText, params) {
   const task = openDialog("Request status", empty("Submitting…"), "submit");
   try {
-    const data = await client.post(path, body);
-    const run = data.run_id || data.run?.run_id, inv = data.investigation_id, job = data.job?.job_id || data.job_id;
+    const data = await client.post(path, body, { params });
+    const run = data.run_id || data.run?.run_id, inv = data.investigation_id || data.outcome?.investigation_id, job = data.job?.job_id || data.job_id;
     if (run && !job) { $("dialog").close(); client.get("/runs").then((r) => { state.runs = list(r.runs); renderLibrary(); }).catch(() => {}); return openRecord("run", run); }
     if (inv) { $("dialog").close(); notice(`Identical stored result reused: ${inv}.`); return openRecord("version", inv); }
     if (job) {
@@ -1440,7 +1446,7 @@ async function submit(path, body, labelText) {
       dialogContent(task, `<p>Queued as a durable job. You can keep working; progress appears under Jobs and survives a reload.</p>${jobView(jobs.jobs.get(job))}`);
       return;
     }
-    dialogContent(task, para(data.message || label(data.readiness)));
+    dialogContent(task, para(data.message || data.note || label(data.readiness || data.state)));
   } catch (e) {
     const d = describe(e);
     dialogContent(task, `${empty(`${d.title}: ${d.message}`, true)}${para(d.action)}`);
@@ -1612,6 +1618,38 @@ function showJobsDialog() {
 }
 
 // ---------------------------------------------------------------- actions
+function planFollowup(budget = 32, replace = false) {
+  const version = state.doc?.investigation_id;
+  if (!version) return;
+  if (replace && state.trace[state.traceIndex]?.kind === "followup") state.traceIndex--;
+  openTrace("followup", version, { request: () => client.get(`/investigations/${version}/followup`,
+    { params: { budget_products: budget }, fresh: true }) });
+}
+
+async function inspectCheck(id) {
+  const p = inspectPath(state, id);
+  if (!p) return;
+  switch (p.destination) {
+    case "observation": return select("observation", p.ref);
+    case "chart": openPanel("charts"); return changeChart(p.ref);
+    case "run": return openRecord("run", p.ref);
+    case "sensitivity": return openSensitivity(30, 5);
+    case "evidence": return setTab("evidence");
+    case "coverage": return regionDialog("coverage");
+    case "reference": return openTrace("source-identity", p.from_investigation);
+    case "provenance": return openTrace("input-record", p.from_investigation);
+    case "review": {
+      const id = state.doc.investigation_id;
+      const generation = state.gen;
+      const clicked = state.traceIndex;
+      try {
+        const data = await client.get(`/investigations/${id}/exposure-review`);
+        if (state.gen === generation && state.traceIndex === clicked && state.tab === "answer") openReviewReport(data);
+      } catch (e) { if (state.gen === generation) notice(describe(e).message, "error"); }
+    }
+  }
+}
+
 function runAction(el) {
   const { action: kind, id } = el.dataset;
   const close = () => { if ($("dialog").open) $("dialog").close(); };
@@ -1638,8 +1676,18 @@ function runAction(el) {
     }
     case "system-status": return showSystem();
     case "preview": state.twinPair = null; return showPreview(id);
-    case "followup": return openTrace(kind, id, { request: () => client.get(`/targets/${id}/followup`) });
-    case "followup-run": return submit(`/followup/${id}/run`, {}, `Follow-up ${id}`);
+    case "inspect-path": return inspectCheck(id);
+    case "followup": return planFollowup();
+    case "followup-run": {
+      const plan = state.trace[state.traceIndex]?.data;
+      if (!plan || plan.from_investigation !== state.doc?.investigation_id) return;
+      const a = list(plan.actions).find(a => a.action_id === id);
+      if (!a?.within_budget || !a.available || a.state !== "PROPOSED") return;
+      el.disabled = true;
+      return submit(`/followup/${id}/run`, {}, a.title, { budget_products: plan.budget.new_products }).finally(() => {
+        if (state.trace[state.traceIndex]?.data === plan) planFollowup(plan.budget.new_products, true);
+      });
+    }
     case "compare": {
       const b = $("compare-version")?.value;
       if (!b) return;
@@ -1871,6 +1919,10 @@ function bind() {
   });
   // Forms rendered inside the inspector (review notes) submit here; the dialog has its own handler.
   $("record").addEventListener("submit", (e) => {
+    if (e.target.id === "plan-budget") {
+      e.preventDefault();
+      return planFollowup(e.target.elements.budget.valueAsNumber, true);
+    }
     if (e.target.id === "cadence-form") {
       e.preventDefault();
       const { period, amplitude } = e.target.elements;

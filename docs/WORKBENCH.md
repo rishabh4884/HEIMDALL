@@ -14,6 +14,14 @@ Open **Objects → Saved fields** and look for the position and control count. S
 
 **Try a wider field** opens an editable request with the radius and cutout increased where possible. Extra area may supply more isolated test positions. It changes the experiment. Compare manifests, calibration and masks before drawing conclusions across fields. Browsing and setting up a new request do not submit work.
 
+### From a limited result to a test
+
+**Investigation → Quick answer** starts with the gated interpretation. The next check uses the saved flags, reference status, available visits, comparison stars and blind search. A flagged-image link selects that observation. A source-identity link opens candidate coordinates and catalogue metadata. Cadence tests simulate whether a proposed change could be recovered at these visit times. **Other checks** exposes the remaining branches. No check upgrades the original conclusion.
+
+**Plan a follow-up** works on registered objects and coordinate investigations. It pins the exact version you are reading, including the unrounded input coordinates. Depending on the recorded limits it offers unused detectors, more samples, a wider comparison field, lifting a date restriction or a broader coverage search. Read the competing predictions and changed settings before choosing **Queue this test**. A low-value request remains available when it could still help. A new sample can contain different exposures without adding an epoch.
+
+The cutout budget starts at 32 per parent version. Adjust it and choose **Update** to re-evaluate eligibility. This only replans. The estimate reserves the entire new cap because the field centre can move when visits change. It covers science cutouts. Catalogue and calibration requests are separate. Cached products may reduce transfer. The job link and result stay attached to this plan. Historical versions have separate reservations. The API is `GET /api/v1/investigations/{id}/followup` followed by an explicit `POST /api/v1/followup/{action_id}/run`. Both accept `budget_products` (0–256).
+
 ### Navigation
 
 - **Sky workspace.** The map fills the viewport. Open Objects for targets and saved fields, or open Investigation, Measurements, Compare images, or Layers & filters along the edge. Each panel scrolls independently. Close it with its × button or Escape. Wavelength, Time and Navigation expand from the bottom edge. Workbench contains jobs, data status, the instrument manual, view sharing and citations.
