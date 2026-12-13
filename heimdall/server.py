@@ -324,9 +324,9 @@ class Api:
                 return 200, plan(self.engine, doc["target"]["target_id"], snapshot=doc,
                                  budget_products=int(_num(query, "budget_products", 0, 256, 32)))
             if p[2] == "exposure-review":
-                from .targets.exposure_review import LEGACY, METHOD, review
+                from .targets.exposure_review import METHOD, METHODS, review
                 version = query.get("method", [METHOD])
-                if len(version) != 1 or version[0] not in (METHOD, LEGACY):
+                if len(version) != 1 or version[0] not in METHODS:
                     raise ApiError(400, "INPUT_INVALID", "Choose a supported exposure review method.")
                 return 200, review(doc, method=version[0])
             if p[2] == "control-positions":

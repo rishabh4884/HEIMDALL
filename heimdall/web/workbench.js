@@ -116,7 +116,10 @@ function onCamera(view) {
   $("all-sky").setAttribute("aria-pressed", view.span === 360);
   $("map-stage").dataset.fullSky = view.span === 360;
   requestAnimationFrame(updateCompass);
-  if (state.reviewFocus) requestAnimationFrame(positionFinding);
+  if (state.reviewFocus) {
+    tracer.viewChanged();
+    requestAnimationFrame(positionFinding);
+  }
   clearTimeout(cameraTimer);
   if (!tracer.busy()) cameraTimer = setTimeout(() => syncUrl(false), 400);
 }
@@ -1023,7 +1026,7 @@ function openReviewPair(report, pair) {
   else { openReviewReport(report); notice("An endpoint has no recorded image checksum. See the exposure records."); }
 }
 
-async function launchReview(ref, obsId = null, compare = false, reportOnly = false) {
+async function launchReview(ref, obsId = null, compare = false, reportOnly = false, control = null) {
   const revision = ++launchRevision, gen = state.gen, sourceView = viewRequest;
   const stillHere = () => revision === launchRevision && gen === state.gen && sourceView === viewRequest;
   try {
@@ -1035,6 +1038,7 @@ async function launchReview(ref, obsId = null, compare = false, reportOnly = fal
     const flag = obs ? reportFinding(report, doc, obs) : null;
     const view = flag ? parse(flagQuery(flag, doc)) : { record: { kind: "version", id: report.investigation_id }, tab: "deeper", camera: doc === state.doc ? sky.view : null };
     view.review = reviewKey(report);
+    view.control = control;
     if (compare === "field") {
       const reference = list(report.image_fit?.learning?.field_checks).find(c => c.obs_id === obs)?.reference_image;
       if (!reference) return;
@@ -1045,6 +1049,11 @@ async function launchReview(ref, obsId = null, compare = false, reportOnly = fal
 }
 
 function bindReviews() {
+  $("comparison-more").onchange = e=>{
+    const focus=state.reviewFocus;
+    if (!focus?.report) return;
+    launchReview(focus.report,focus.flag.id,false,false,e.target.value||null);
+  };
   $("more-reviews").onclick = () => pageReviews(true);
   $("finding-report").onclick = () => openReviewReport(state.reviewFocus?.report);
   $("request-review").onsubmit = async e => {
@@ -1207,7 +1216,7 @@ async function restoreEntry(entry) {
 
 function showFinding(flag, report = null, controlId = null) {
   state.reviewFocus = { flag, frame: state.frame, report };
-  const fit = reviewStars(report, state.doc, flag.id);
+  const fit = reviewStars(report, state.doc, flag.id, controlId);
   if (fit) {
     state.reviewFocus.controlId = fit.controls.some(c => c.gaia_source_id === controlId) ? controlId : null;
     loadComparisonStars(state.reviewFocus, fit);
@@ -1234,7 +1243,15 @@ async function loadComparisonStars(focus, fit) {
   markers.replaceChildren();
   panel.querySelector(".comparison-choices").replaceChildren();
   $("frame-controls").hidden = true;
-  $("comparison-info").textContent = "Locating the three comparison stars…";
+  const extra=$("comparison-more");
+  extra.hidden=!fit.more?.length;
+  extra.replaceChildren();
+  if (!extra.hidden) {
+    extra.add(new Option(`${fit.more.length} more matched stars…`,""));
+    for (const id of fit.more) extra.add(new Option(`Gaia DR3 ${id}${fit.peer_check?.changes.includes(id)?" · flag changes":""}`,id));
+    extra.value=fit.more.includes(focus.controlId)?focus.controlId:"";
+  }
+  $("comparison-info").textContent = "Locating comparison stars…";
   const version = focus.report.investigation_id, obs = focus.flag.id;
   let coordinates, error;
   try { coordinates = await client.get(`/investigations/${version}/control-positions`, {params: {obs_id: obs}}); }
@@ -1247,7 +1264,8 @@ async function loadComparisonStars(focus, fit) {
     const choice = document.createElement("button");
     choice.type = "button";
     choice.dataset.control = String(i);
-    choice.textContent = `Star ${star.letter}`;
+    choice.textContent = `Star ${star.letter}${star.changes?" · Δ":""}`;
+    if (star.changes) choice.title="Removing this star changes the review flag.";
     choice.setAttribute("aria-label", `Inspect comparison star ${star.letter}, Gaia DR3 ${star.gaia_source_id}`);
     choice.setAttribute("aria-pressed", "false");
     panel.querySelector(".comparison-choices").append(choice);
@@ -1262,8 +1280,14 @@ async function loadComparisonStars(focus, fit) {
   markers.hidden = !count;
   $("frame-controls").hidden = !count || !focus.flag.anchor;
   $("comparison-info").textContent = error ? `Sky positions unavailable. ${error}` :
-    `${count} of ${stars.length} comparison stars located at the exposure date. ${fit.field ? "Showing the largest field ratios." : "Select a star for its fit."}`;
-  if (focus.controlId) showComparisonStar(stars.find(s => s.gaia_source_id === focus.controlId));
+    `${count} of ${stars.length} comparison stars located at the exposure date. ${fit.field ? "Showing the largest field ratios." : "A–C are the three nearest in S/N."}${stars.some(s=>s.changes)?" Δ changes the flag.":""}`;
+  if (focus.controlId) {
+    const selected=stars.find(s=>s.gaia_source_id===focus.controlId);
+    if (selected) {
+      showComparisonStar(selected);
+      tracer.mark(focus,selected);
+    }
+  }
   positionFinding();
 }
 
@@ -1284,7 +1308,9 @@ function showComparisonStar(star) {
   const p = star.position;
   const location = p ? `${p.origin}. RA ${p.ra_deg.toFixed(6)}°, Dec ${p.dec_deg.toFixed(6)}°.` : "No position available for this exposure.";
   const relative = finite(star.logRatio) ? ` · ln(fit ratio) ${number(star.logRatio, 3)}` : "";
-  $("comparison-info").textContent = `Star ${star.letter} · Gaia DR3 ${star.gaia_source_id} · reduced χ² ${number(star.chi2_red)}${relative} · S/N ${number(star.snr)} · ${number(star.wavelength_um, 4)} µm. ${location}`;
+  const trial=star.omission;
+  const effect=trial?` Omitting this star gives ${number(trial.ratio)}× expected · ${trial.flagged?"flagged":"below the review criteria"}${star.changes?" (flag changed)":""}.`:"";
+  $("comparison-info").textContent = `Star ${star.letter} · Gaia DR3 ${star.gaia_source_id} · reduced χ² ${number(star.chi2_red)}${relative} · S/N ${number(star.snr)} · ${number(star.wavelength_um, 4)} µm.${effect} ${location}`;
 }
 
 function frameComparisonStars() {
@@ -1308,6 +1334,7 @@ function frameComparisonStars() {
   const centre = sky.world((xmin + xmax) / 2 + scale * (g.cx - (left + right) / 2),
     (ymin + ymax) / 2 + scale * (g.cy - (top + bottom) / 2), g) || [anchor.ra, anchor.dec];
   sky.setView(...centre, .12 * scale);
+  if (focus.controlId) tracer.mark(focus,focus.stars.find(s=>s.gaia_source_id===focus.controlId));
   syncUrl(true);
 }
 
@@ -1865,7 +1892,7 @@ function runAction(el) {
     case "review-retry": return loadReviews(true);
     case "review-exposure": case "review-compare": case "review-field-pair": {
       const report = state.trace[state.traceIndex]?.data;
-      if (report?.investigation_id) return launchReview(report, id, kind === "review-field-pair" ? "field" : kind === "review-compare");
+      if (report?.investigation_id) return launchReview(report, id, kind === "review-field-pair" ? "field" : kind === "review-compare",false,el.dataset.peer);
       return;
     }
     case "system-status": return showSystem();

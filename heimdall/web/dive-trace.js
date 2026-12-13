@@ -273,5 +273,6 @@ export function diveTrace({sky,native,state,root,tag,pointer,available,openPanel
   },{capture:true,passive:true});
   window.addEventListener("blur",()=>{if (trace) pause();});
   document.addEventListener("visibilitychange",()=>{if (document.hidden && trace) pause();});
-  return {start,stop,mark,pause,position,refresh,pulse,active:()=>!!trace,busy:()=>holding};
+  return {start,stop,mark,pause,position,refresh,pulse,active:()=>!!trace,busy:()=>holding,
+    viewChanged(){if(!trace) hidePointer();}};
 }

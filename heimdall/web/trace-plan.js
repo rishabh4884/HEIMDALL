@@ -80,9 +80,10 @@ export function tracePlan(doc,focus) {
     const distance=separation(origin,anchor);
     if (!finite(distance) || distance>900) continue;
     const note=finite(star.logRatio)?` · ln(fit ratio) ${number(star.logRatio,3)}`:"";
+    const effect=star.omission?` Without this star ${number(star.omission.ratio)}× expected. ${star.changes?"Review flag changes.":"Review flag unchanged."}`:"";
     out.push({name:"Star "+star.letter,label:`Reference ${star.letter} · ${number(distance,1)}″`,
       anchor,span:Math.max(.08,Math.min(.33,2.75*distance/3600)),star,
-      detail:`Gaia DR3 ${star.gaia_source_id} · S/N ${number(star.snr,1)} · reduced χ² ${number(star.chi2_red)}${note}. ${star.position.origin||""}`});
+      detail:`Gaia DR3 ${star.gaia_source_id} · S/N ${number(star.snr,1)} · reduced χ² ${number(star.chi2_red)}${note}.${effect} ${star.position.origin||""}`});
   }
   const band=repeatFor(doc,flag.id);
   if (band) {

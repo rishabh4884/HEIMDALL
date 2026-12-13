@@ -87,13 +87,33 @@ export function savePin(storage, title, query) {
 
 export const reviewScopes = { full: "Full exposure review", image_fit: "Image fits", motion_sampling: "Motion sampling" };
 
-export const fitMethods = { ROBUST_TREND: "Local S/N trend", MATCHED_MEDIAN: "All matched stars", NEAREST_THREE: "Three nearest in S/N" };
+export const fitMethods = { ROBUST_TREND: "Local S/N trend", MATCHED_MEDIAN: "Median selected by held-out stars", POOLED_MEDIAN:"Matched median · five or more stars", NEAREST_THREE: "Three nearest in S/N" };
+
+export function comparisonWarning(fit) {
+  if (!fit) return "";
+  const notes=[];
+  if (fit.method_disagreement) notes.push("The nearest three stars give a different flag.");
+  const check=fit.peer_check, n=rows(check?.changes).length;
+  if (n) notes.push(`The flag changes in ${n} of ${check.n_eligible} supported star omissions.`);
+  return notes.join(" ");
+}
 
 // A target that could not be fitted can still have stars on the same image worth inspecting.
-export function reviewStars(report, doc, obsId) {
+export function reviewStars(report, doc, obsId, selected=null) {
   if (!report || report.investigation_id !== doc?.investigation_id) return null;
   const fit = rows(report.image_fit?.ranked).find(r => r.obs_id === obsId);
-  if (fit) return fit;
+  if (fit) {
+    const controlIds=new Set(rows(fit.controls).map(c=>c.gaia_source_id));
+    const pool=rows(fit.prediction_peers).filter(s=>!controlIds.has(s));
+    const source=rows(doc.measurements).find(m=>m.obs_id===obsId);
+    const stars=new Map(rows(source?.control_fluxes).map(c=>[String(c.gaia_source_id).trim().replace(/^Gaia\s+DR3\s+/i,""),c]));
+    const more=pool.filter(s=>stars.has(s));
+    const controls=rows(fit.controls).slice();
+    if (more.includes(selected)) controls.push({...stars.get(selected),gaia_source_id:selected});
+    return {...fit,more,controls:controls.map(c=>({...c,
+      omission:rows(fit.peer_check?.trials).find(t=>t.star===c.gaia_source_id),
+      changes:rows(fit.peer_check?.changes).includes(c.gaia_source_id)}))};
+  }
   const check = rows(report.image_fit?.learning?.field_checks).find(r => r.obs_id === obsId);
   if (!check) return null;
   const source = rows(doc.measurements).find(m => m.obs_id === obsId);
@@ -120,6 +140,8 @@ export function reportFinding(report, doc, obsId) {
     const reason = fit.bracketed === false ? "The comparison stars lie on one side in S/N. Ratio only." :
       fit.flagged ? "Inspect the target profile against the local stars." : "Below the review criteria.";
     detail.push(`Reduced χ² ${fit.target_chi2_red.toFixed(2)} vs ${base.toFixed(2)} · ${fitMethods[fit.prediction_method] || fitMethods.NEAREST_THREE}. ${reason}`);
+    const warning=comparisonWarning(fit);
+    if (warning) detail.push(warning);
   }
   if (check && (!fit || check.flagged)) detail.push(`${check.higher} of ${check.matched} stars fit worse than in their other images. Median χ² ratio ${check.ratio.toFixed(2)}×.${check.flagged ? " Check for a shared image effect." : ""}`);
   if (inGap) detail.push(`${gap.from_obs === obsId ? "Last fitted exposure before" : "First fitted exposure after"} the ${gap.gap_days.toFixed(1)}-day gap in the motion track.`);

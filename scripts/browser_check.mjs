@@ -16,6 +16,7 @@ const WRITES = process.argv.includes("--writes"); // write-path checks (review n
 const SCENE = arg("--scene-version", ""); // a pinned investigation with several fitted local images
 const REPEATS = arg("--repeat-version", ""); // at least two measured repeat bands with matched sky controls
 const PIXELS = arg("--pixel-version", ""); // a band with a threshold-crossing omission and a native grid
+const PEERS = arg("--peer-version", ""); // fitted target with five or more matched stars
 // --job-flow: the full durable-job journey through the UI (submit -> queued without worker -> reload/reconnect -> worker started
 // by this script with the inherited HEIMDALL_* environment -> completion -> result displayed -> a second job cancelled).
 // Only for a disposable state: it queues real jobs and starts a worker for whatever state the environment names.
@@ -625,6 +626,37 @@ try {
     await shot("passband-probe");
     return band;
   });
+  if (PEERS) await check("star omission shows a fourth reference, preserves the original three and reopens at its Gaia ID",async()=>{
+    const before=posts.length;
+    await go("/?version="+encodeURIComponent(PEERS));
+    await click("[data-panel=deep-dive]");
+    await waitFor('document.querySelector("#auto-review [data-action=review-report]")');
+    await click("#auto-review [data-action=review-report]");
+    await waitFor('document.querySelector("[data-peer]")');
+    const [id,obs]=await evaluate(`const all=[...document.querySelectorAll("[data-peer]")];
+      const b=all.find(x=>x.closest("tr").innerText.includes("changed") && !x.textContent.includes(" · ")) ||
+        all.find(x=>!x.textContent.includes(" · "));
+      if (!b) throw new Error("No optional reference");
+      for(let node=b;node;node=node.parentElement) if (node.tagName==="DETAILS") node.open=true;
+      b.scrollIntoView({block:"center"});return [b.dataset.peer,b.dataset.id];`);
+    await shot("omitted-reference");
+    await click('[data-peer="'+id+'"][data-id="'+obs+'"]');
+    await waitFor('document.querySelector("#comparison-info").textContent.includes("Star D")');
+    assert((await text("#comparison-info")).includes(id),"incorrect Gaia reference on the sky");
+    assert(await evaluate('return document.querySelectorAll(".comparison-choices [data-control]").length===4'),"lost nearest peers");
+    await click("#frame-controls");
+    await waitFor('document.querySelectorAll(".control-point:not([hidden])").length===4');
+    await sleep(150); await shot("four-references");
+    const link=await evaluate('return location.pathname+location.search');
+    assert(new URL(link,BASE).searchParams.get("star")===id,"lost selected reference");
+    await go(link);
+    await waitFor('document.querySelector("#comparison-info").textContent.includes("Star D")');
+    assert(await evaluate('return document.querySelector("#comparison-more").value==='+JSON.stringify(id)),"wrong peer after reload");
+    await evaluate('const s=document.querySelector("#comparison-more");s.value="";s.dispatchEvent(new Event("change",{bubbles:true}));');
+    await waitFor('document.querySelectorAll(".comparison-choices [data-control]").length===3');
+    assert(posts.length===before,"review submitted data");
+    return id;
+  });
   if (PIXELS) await check("pixel omissions link the exact sample across visits, sky and refit windows",async()=>{
     const before=posts.length;
     await go("/?version="+encodeURIComponent(PIXELS));
@@ -1118,7 +1150,7 @@ try {
     const pair = await evaluate(`return [...document.querySelectorAll('[name="twin-a"],[name="twin-b"]')].map(s=>s.value)`);
     assert(pair.join(",") === "2026W09_2A_0503_1D5,2026W11_1A_0042_1D5", "field comparison lost its reference");
     const link = await evaluate("return location.pathname + location.search");
-    assert(new URL(link, BASE).searchParams.get("review") === "auto:exposure-review/2", "wrong automatic method");
+    assert(new URL(link, BASE).searchParams.get("review") === "auto:exposure-review/3", "wrong automatic method");
     await go(link);
     await waitFor('document.querySelector(".workspace").dataset.panel === "twin"');
     assert(posts.length === before, "field test changed state");

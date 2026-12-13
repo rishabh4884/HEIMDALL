@@ -228,7 +228,8 @@ class ScientistApiTests(ApiTests):
         (d / "abcd1234.json").write_text(json.dumps({"investigation_id": inv, "target": {"name": "Epsilon Indi B"}}))
         path = f"/api/v1/investigations/{inv}/exposure-review"
         self.assertEqual(self.call("GET", path)[1]["n_exposures"], 0)
-        self.assertEqual(self.call("GET", path)[1]["method_version"], "exposure-review/2")
+        self.assertEqual(self.call("GET", path)[1]["method_version"], "exposure-review/3")
+        self.assertEqual(self.call("GET", path, {"method": ["exposure-review/2"]})[1]["method_version"], "exposure-review/2")
         old = self.call("GET", path, {"method": ["exposure-review/1"]})[1]
         self.assertNotIn("learning", old["image_fit"])
         self.assertEqual(self.err("GET", path, {"method": ["exposure-review/42"]}).status, 400)

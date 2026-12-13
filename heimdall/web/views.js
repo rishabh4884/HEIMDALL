@@ -418,8 +418,10 @@ export function exposureReviewView(report, doc) {
       : "No exposure qualified for a comparison. Expand the exposure list for the recorded reasons.";
     const method = fit.learning ? "A flag requires peers spanning the target S/N, a fit worse than the nearest three and at least twice the predicted reduced χ². Expand a row for the prediction and controls." :
       "The original review flagged fits above all three nearest stars in S/N and at least twice their median reduced χ².";
-    output.push(group("Point-source image fits", para(summary) +
-      (fit.ranked.length ? para(method) + para(fit.limitation) : "") + fit.ranked.map(x => details(`${x.obs_id} · ${(x.review_ratio ?? x.ratio).toFixed(2)}× expected${x.flagged ? " · flagged" : x.bracketed === false ? " · one-sided" : ""}`,
+    const changes=fit.ranked.filter(r=>r.method_disagreement || r.peer_check?.changes.length);
+    const sensitivity=changes.length?para(`The review decision depends on the comparison stars in ${changes.length} of ${fit.ranked.length} images. Look for Δ and inspect the omitted stars.`):"";
+    output.push(group("Point-source image fits", para(summary) + sensitivity +
+      (fit.ranked.length ? para(method) + para(fit.limitation) : "") + fit.ranked.map(x => details(`${x.obs_id} · ${(x.review_ratio ?? x.ratio).toFixed(2)}× expected${x.flagged ? " · flagged" : x.bracketed === false ? " · one-sided" : ""}${changes.includes(x)?" · Δ":""}`,
         predictionDetails(x) +
         facts([["Target reduced χ²", number(x.target_chi2_red, 3)], ["Target signal-to-noise", number(x.target_snr)], ["Eligible comparison stars", x.n_matched]]) +
         table(["Star", "Gaia DR3 source", "Signal-to-noise", "Wavelength (µm)", "Reduced χ²"], x.controls.map((c, i) => [String.fromCharCode(65 + i), h(c.gaia_source_id), number(c.snr), number(c.wavelength_um, 4), number(c.chi2_red, 3)])) +

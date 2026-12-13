@@ -1,10 +1,17 @@
 import json
 import math
+import statistics
 import unittest
 from copy import deepcopy
 
-from heimdall.targets.exposure_review import LEGACY, review
-from heimdall.targets.fit_model import _fields, _pair_slopes, _score, _select
+from heimdall.targets.exposure_review import LEGACY, METHOD, PREVIOUS, review
+from heimdall.targets.fit_model import (
+    _fields,
+    _pair_slopes,
+    _pooled_prediction,
+    _score,
+    _select,
+)
 from scripts.validate_fit_model import outer_test, summary
 
 
@@ -41,6 +48,57 @@ def frames(doc):
 
 
 class FitModelTests(unittest.TestCase):
+    def test_matched_median_uses_all_eligible_references_with_a_versioned_fallback(self):
+        doc = scene(count=1, stars=7, slope=0)
+        obs = doc["measurements"][0]
+        obs["forced"].update(snr=20.0, chi2_red=4.5)
+        for r, snr, chi in zip(obs["control_fluxes"], [11, 15, 18, 20, 21, 27, 30], [4, 5, 1, 1, 1, 4, 5]):
+            r.update(snr=snr, chi2_red=chi)
+        a = review(doc, method=PREVIOUS)
+        b = review(doc)
+        self.assertEqual(b["method_version"], METHOD)
+        prior = a["image_fit"]["ranked"][0]
+        current = b["image_fit"]["ranked"][0]
+        self.assertEqual(a["image_fit"]["learning"]["method"], "field_fit/1")
+        self.assertNotIn("peer_check", prior)
+        self.assertTrue(prior["flagged"])
+        self.assertEqual(current["ratio"], prior["ratio"])
+        self.assertEqual(current["prediction_method"], "POOLED_MEDIAN")
+        self.assertEqual(len(current["prediction_peers"]), 7)
+        self.assertFalse(current["flagged"])
+        self.assertTrue(current["method_disagreement"])
+        self.assertEqual(b["image_fit"]["learning"]["n_disagreements"], 1)
+        self.assertEqual(b["image_fit"]["learning"]["n_pooled"], 1)
+        self.assertAlmostEqual(current["review_ratio"], 4.5 / 4.0)
+        self.assertEqual(current["peer_check"]["n_eligible"], 7)
+        for step in current["peer_check"]["trials"]:
+            rest = [c["chi2_red"] for c in obs["control_fluxes"] if c["gaia_source_id"] != step["star"]]
+            self.assertAlmostEqual(step["ratio"], 4.5 / math.exp(statistics.median(map(math.log, rest))))
+        self.assertTrue(current["peer_check"]["changes"])
+        self.assertEqual(b["image_fit"]["learning"]["n_peer_sensitive"], 1)
+        self.assertEqual(review(doc, method=PREVIOUS), a)
+
+    def test_pool_needs_five_different_bracketing_stars_and_no_support_is_visible(self):
+        d = scene(count=1, stars=6, slope=0)
+        fields = frames(d)
+        stars = fields["image0"]
+        self.assertIsNone(_pooled_prediction(stars["100"], stars))
+        self.assertIsNone(_pooled_prediction(stars["105"], stars))
+        pooled = _pooled_prediction(stars["102"], stars)
+        self.assertEqual(len(pooled[1]), 5)
+        self.assertNotIn("102", pooled[1])
+        self.assertIsNone(_pooled_prediction(stars["102"], {k: v for k, v in stars.items() if k != "101"}))
+        d["measurements"][0]["forced"]["snr"] = 16.0
+        row = review(d)["image_fit"]["ranked"][0]
+        self.assertEqual(row["peer_check"]["n_without_support"], 1)
+        self.assertEqual(row["peer_check"]["n_eligible"], 5)
+        self.assertFalse(row["method_disagreement"])
+        d["measurements"][0]["forced"]["snr"] = 14.0
+        row = review(d)["image_fit"]["ranked"][0]
+        self.assertFalse(row["bracketed"])
+        self.assertNotIn("peer_check", row)
+        self.assertFalse(row["flagged"])
+
     def test_known_trend_and_deliberately_poor_fit_without_changing_record(self):
         doc = scene()
         doc["measurements"][3]["forced"]["chi2_red"] *= 3

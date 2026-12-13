@@ -21,6 +21,7 @@ from heimdall.targets.control_series import gaia_id
 from heimdall.targets.fit_model import (
     MAX_DISTANCE,
     _fields,
+    _pooled_prediction,
     _prediction,
     _same_band,
     _select,
@@ -54,6 +55,9 @@ def outer_test(groups):
                 pooled = median(y for _, _, y in peers)
                 use_pool = pred is None and supported and len(peers) >= 5
                 candidate = pooled if use_pool else expected
+                actual = pred or _pooled_prediction(p, train[obs])
+                if not math.isclose(actual[0] if actual else raw, candidate, abs_tol=1.0e-12):
+                    raise ValueError("Production selection diverged from the specified fallback.")
                 rows.append(
                     {
                         "star": held,

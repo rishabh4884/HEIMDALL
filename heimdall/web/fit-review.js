@@ -1,6 +1,6 @@
 // Ratios, star membership, flags and model choices all come from the saved review.
 import { action, details, facts, finite, group, h, list, number, para, table } from "./records.js";
-import { fitMethods } from "./deep-dive.js";
+import { fitMethods, comparisonWarning } from "./deep-dive.js";
 import { formatEpoch, mjdToDate } from "./timeline.js";
 
 const modelName = { USE_TREND: "Local S/N trend", USE_MEDIAN: "All matched stars", KEEP_BASELINE: "Three nearest", INSUFFICIENT_SUPPORT: "Sparse controls" };
@@ -10,12 +10,35 @@ function scorecard(model) {
   const [trend, constant, nearest] = list(model.median_log_errors);
   const rows = [["Images tested", `${model.n_tested_images} of ${model.n_images}`], ["Stars tested", `${model.n_tested_stars} of ${model.n_stars}`],
     ["Predictions", model.n_predictions], ["Distinct star pairs", model.n_pairs], ["Log slope", number(model.slope, 3)]];
-  return details(`D${model.detector} · ${model.pipeline_version} · ${modelName[model.status] || "Review"}`,
-    para(model.release) + para(model.reason) + facts(rows) + (!model.folds.length ? "" :
+  const name=model.fallback && model.status==="KEEP_BASELINE"?"Within-image comparison":modelName[model.status];
+  return details(`D${model.detector} · ${model.pipeline_version} · ${name || "Review"}`,
+    para(model.release) + para(model.reason) + para(model.fallback) + facts(rows) + (!model.folds.length ? "" :
       para("Median absolute error in ln(reduced χ²). Lower is better. The same stars are scored for all three methods.") +
       table(["Trend", "All matched", "Nearest three"], [[trend, constant, nearest].map(v => number(v, 4))]) +
       details("Held-out stars", table(["Gaia DR3 source", "Images", "Training slope", "Trend", "All matched", "Nearest three"],
         model.folds.map(f => [h(f.star), number(f.n), number(f.training_slope, 3), ...f.errors.map(x => number(x, 4))])))));
+}
+
+export function peerStability(row) {
+  const check=row.peer_check;
+  if (!check) return "";
+  const trials=new Map(list(check.trials).map(t=>[t.star,t]));
+  const warning=comparisonWarning(row);
+  const summary=warning || (check.n_eligible?`The flag holds across ${check.n_eligible} supported star omissions.`:
+    "Too few stars remain for a two-sided comparison after a removal.");
+  const peers=list(row.prediction_peers);
+  const controls=peers.map(star=>{
+    const trial=trials.get(star);
+    const changed=list(check.changes).includes(star);
+    const original=list(row.controls).findIndex(c=>c.gaia_source_id===star);
+    const label=(original<0?"":String.fromCharCode(65+original)+" · ")+star;
+    const link=`<button type="button" class="text-button" data-action="review-exposure" data-id="${h(row.obs_id)}"
+      data-peer="${h(star)}" aria-label="Show Gaia DR3 ${h(star)} on the sky">${h(label)} ↗</button>`;
+    return [link,trial?mult(trial.ratio):"—",!trial?"Insufficient support":`${trial.flagged?"Flagged":"Below criteria"}${changed?" · changed":""}`];
+  });
+  return para(summary) + details(`Remove a reference star · ${check.n_eligible} of ${peers.length} supported`,
+    para("Each row omits one reference from this image and rechecks the closest three. The fitted slope stays fixed. Select a star to locate it on the exposure.")+
+    table(["Gaia DR3 omitted","Ratio","Review"],controls));
 }
 
 export function predictionDetails(row) {
@@ -25,7 +48,7 @@ export function predictionDetails(row) {
     ["Ratio to nearest three", mult(row.ratio)], ["Peer S/N range", span]]) +
     (row.bracketed === false ? para("All peers lie on one side of the target in S/N. This ratio cannot flag an image." +
       (row.baseline_flagged ? " The original threshold was crossed." : "")) : para(row.model_limit)) +
-    (row.prediction_peers ? details("All peers used for prediction", para(row.prediction_peers.join(" · "))) : "");
+    (row.peer_check?peerStability(row):row.prediction_peers ? details("All peers used for prediction", para(row.prediction_peers.join(" · "))) : "");
 }
 
 function ratioScale(checks) {
@@ -61,7 +84,8 @@ export function localFitView(fit, doc) {
   const exposures = new Map(list(doc?.measurements).map(m => [m.obs_id, m]));
   const x = ratioScale(cases);
   const models = list(learning.models);
-  const trend = learning.n_applied ? `A local alternative was used on ${learning.n_applied} target fits.` :
+  const trend = learning.n_pooled ? `${learning.n_pooled} fits use a within-image median of at least five stars. Held-out tests selected a local alternative on ${learning.n_applied} fits.` :
+    learning.n_applied ? `A local alternative was used on ${learning.n_applied} target fits.` :
     fit.ranked.length ? "The nearest three stars remain the reference for every target fit." :
     "No target fit passed the comparison cuts.";
   const flagged = cases.filter(c => c.flagged).length;

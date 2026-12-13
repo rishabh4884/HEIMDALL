@@ -15,7 +15,9 @@ from .fit_model import _logfit, fit_review
 from .measure import SATURATION_FLAGS
 
 LEGACY = "exposure-review/1"
-METHOD = "exposure-review/2"
+PREVIOUS = "exposure-review/2"
+METHOD = "exposure-review/3"
+METHODS = (LEGACY, PREVIOUS, METHOD)
 SCOPES = ("full", "image_fit", "motion_sampling")
 K = 3
 MAX_SNR_RATIO = 3.0
@@ -78,7 +80,7 @@ def _fit(observation: dict, target_source: str | None, *, legacy=False):
             "controls": [{k: c[k] for k in ("gaia_source_id", "snr", "chi2_red", "wavelength_um")} for c in neighbours]}, None
 
 
-def _image_fit(doc: dict, measurements: list[dict], *, legacy=False) -> dict:
+def _image_fit(doc: dict, measurements: list[dict], *, legacy=False, pooled=True) -> dict:
     ref = doc.get("reference") or {}
     source = str(ref.get("source_id") or "").removeprefix("Gaia DR3 ") if ref.get("catalogue") == "Gaia DR3" else None
     if not legacy:
@@ -99,7 +101,7 @@ def _image_fit(doc: dict, measurements: list[dict], *, legacy=False) -> dict:
             ranked.append(row)
         else:
             skipped.append({"obs_id": m["obs_id"], "reason": reason})
-    extra = {} if legacy else {"learning": fit_review(measurements, source, ranked)}
+    extra = {} if legacy else {"learning": fit_review(measurements, source, ranked, pooled=pooled)}
     ranked.sort(key=lambda x: (-x.get("review_ratio", x["ratio"]), x["obs_id"]))
     method = "Nearest-neighbour regression of point-source fit quality" if legacy else "Field comparison of point-source fits with held-out stars"
     return {**extra, "method": method, "n_neighbours": K,
@@ -121,7 +123,7 @@ def _motion_sampling(doc: dict, measurements: list[dict]) -> dict:
 
 
 def review(doc: dict, scope: str = "full", *, method=METHOD) -> dict:
-    if method not in (METHOD, LEGACY):
+    if method not in METHODS:
         raise ValueError("Unknown exposure review method")
     if scope not in SCOPES:
         raise ValueError("Unknown exposure review scope")
@@ -129,7 +131,7 @@ def review(doc: dict, scope: str = "full", *, method=METHOD) -> dict:
     result = {"method_version": method, "investigation_id": doc["investigation_id"], "target_name": (doc.get("target") or {}).get("name"),
               "data_origin": doc.get("data_origin"), "scope": scope, "n_exposures": len(ms)}
     if scope in ("full", "image_fit"):
-        result["image_fit"] = _image_fit(doc, ms, legacy=method == LEGACY)
+        result["image_fit"] = _image_fit(doc, ms, legacy=method == LEGACY, pooled=method == METHOD)
     if scope in ("full", "motion_sampling"):
         result["motion_sampling"] = _motion_sampling(doc, ms)
     return result

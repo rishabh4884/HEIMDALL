@@ -17,7 +17,8 @@ import numpy as np
 from .control_series import finite, gaia_id
 from .measure import SATURATION_FLAGS
 
-MODEL = "field_fit/1"
+ORIGINAL_MODEL = "field_fit/1"
+MODEL = "field_fit/2"
 MIN_STARS = 6
 MIN_PREDICTIONS = 12
 MIN_PEERS = 5
@@ -267,14 +268,63 @@ def _prediction(model, query, stars):
     return None
 
 
-def fit_review(measurements, target_id, ranked):
+def _pooled_prediction(query, stars):
+    """The pre-specified fallback, conditional on local two-sided S/N support."""
+    if query is None:
+        return None
+    # With zero slope _predict returns a within-image median without
+    # pretending the group has a trained trend.
+    p = _predict(query, stars, 0.0)
+    if not p or len(p["peer_ids"]) < MIN_PEERS:
+        return None
+    value = p["constant"]
+    if abs(value) > 700 or abs(query.y - value) > 700:
+        return None
+    return value, p["peer_ids"]
+
+
+def _peer_check(query, stars, ids, slope, selected):
+    """Delete each reference once at fixed response slope, recomputing the three-star gate."""
+    peers = [stars[k] for k in ids]
+    trials = []
+    for omit in peers:
+        # The original peer IDs are sorted by distance in S/N. Never add a
+        # more distant star from outside the qualified set.
+        rest = [p for p in peers if p.star != omit.star]
+        if len(rest) < 3 or not min(p.x for p in rest) <= query.x <= max(p.x for p in rest):
+            continue
+        log_value = median(p.y + slope * (query.x - p.x) for p in rest)
+        if abs(query.y - log_value) > 700:
+            continue
+        ratio = math.exp(query.y - log_value)
+        flag = ratio >= 2 and query.y > max(p.y for p in rest[:3])
+        trials.append({"star": omit.star, "ratio": ratio, "flagged": flag})
+    return {
+        "n_eligible": len(trials),
+        "n_without_support": len(ids) - len(trials),
+        "n_flagged": sum(r["flagged"] for r in trials),
+        "changes": [r["star"] for r in trials if r["flagged"] != selected],
+        "trials": trials,
+    }
+
+
+def fit_review(measurements, target_id, ranked, *, pooled=True):
     """Select on control stars only. Predictions never change the stored photometry or claim."""
     groups = _fields(measurements, gaia_id(target_id))
     forced = {m["obs_id"]: m.get("forced") or {} for m in measurements if m.get("obs_id")}
     by_obs = {r["obs_id"]: r for r in ranked}
     models, shifts, applied = [], [], 0
+    n_pooled = 0
     for (detector, release, version), frames in groups.items():
         model = _select(frames)
+        if pooled:
+            model["fallback"] = (
+                "Median of at least five matched stars bracketing the target in S/N. Otherwise use the nearest three."
+            )
+            if model["status"] == "KEEP_BASELINE":
+                model["reason"] = (
+                    "Neither alternative met the local training criteria. Use the standard within-image comparison."
+                )
         key = {"detector": detector, "release": release, "pipeline_version": version}
         models.append({**key, **model})
         shifts.extend({**key, **row} for row in _exposure_shifts(frames))
@@ -282,26 +332,53 @@ def fit_review(measurements, target_id, ranked):
             if obs not in by_obs:
                 continue
             row = by_obs[obs]
-            row.update(model_index=len(models) - 1, review_ratio=row["ratio"], prediction_method="NEAREST_THREE")
-            if model["status"] not in ("USE_TREND", "USE_MEDIAN"):
-                continue
+            row.update(
+                model_index=len(models) - 1, review_ratio=row["ratio"], prediction_method="NEAREST_THREE"
+            )
             query = _logfit(forced[obs], "")
             pred = _prediction(model, query, stars)
+            fallback = False
+            if pooled and not pred and row["bracketed"]:
+                pred = _pooled_prediction(query, stars)
+                fallback = bool(pred)
             if not pred:
-                row["model_limit"] = "The local model has no support at this signal-to-noise."
+                if model["status"] in ("USE_TREND", "USE_MEDIAN"):
+                    row["model_limit"] = "The local model has no support at this signal-to-noise."
                 continue
             value, peers = pred
             ratio = math.exp(query.y - value)
+            trend = not fallback and model["status"] == "USE_TREND"
             row.update(
-                prediction_method="ROBUST_TREND" if model["status"] == "USE_TREND" else "MATCHED_MEDIAN",
+                prediction_method="POOLED_MEDIAN"
+                if fallback
+                else "ROBUST_TREND"
+                if trend
+                else "MATCHED_MEDIAN",
                 predicted_chi2_red=math.exp(value),
                 review_ratio=ratio,
                 prediction_peers=peers,
                 flagged=ratio >= 2.0 and row["target_chi2_red"] > max(c["chi2_red"] for c in row["controls"]),
             )
-            applied += 1
+            if pooled:
+                row["method_disagreement"] = row["flagged"] != row["baseline_flagged"]
+                row["peer_check"] = _peer_check(
+                    query, stars, peers, model["slope"] if trend else 0.0, row["flagged"]
+                )
+            if fallback:
+                n_pooled += 1
+            else:
+                applied += 1
     return {
-        "method": MODEL,
+        "method": MODEL if pooled else ORIGINAL_MODEL,
+        **(
+            {
+                "n_pooled": n_pooled,
+                "n_disagreements": sum(r.get("method_disagreement", False) for r in ranked),
+                "n_peer_sensitive": sum(bool((r.get("peer_check") or {}).get("changes")) for r in ranked),
+            }
+            if pooled
+            else {}
+        ),
         "models": models,
         "n_applied": applied,
         "field_checks": sorted(shifts, key=lambda row: (-row["ratio"], row["obs_id"])),

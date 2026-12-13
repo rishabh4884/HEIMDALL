@@ -79,7 +79,7 @@ A high reduced χ² can mean that a source is hard to describe with the point-sp
 * Hold one star out of every image in a group, refit, and predict its log reduced χ² from the remaining peers. Compare median absolute errors within each held star, then take their median across stars. Alternative predictions need at least two scored images, six scored stars and twelve predictions. Adopt the slope only with at least 10% lower error than both baselines and wins over both for a strict majority of stars. Otherwise the all-peer median needs the same margin and majority over the three nearest. Retain the nearest comparison when support or gains fall short. Scores shown in the interface serve model selection.
 * Require peers spanning the target S/N before applying either alternative or flagging a fit. A one-sided comparison retains its raw ratio and threshold result. A flag needs at least twice the selected prediction and a fit above all three nearest stars. These cuts are exploratory.
 * An independent check compares each star's fit to its own median log fit on at least two other images of the same detector, release and pipeline version within a factor of two in S/N. Require five such stars to display a result. Highlight a median ratio ≥ 2 with at least 75% of the stars higher. Wavelength, stellar colours, spatially varying backgrounds and crowding can contribute. Inspect the actual frames before interpreting a shared change. A poorly measured target can still have useful surrounding stars.
-* Automatic links preserve `exposure-review/1` via `?method=exposure-review/1`. New automatic and requested reviews use `exposure-review/2`. Requested snapshots retain their original inputs and scope.
+* Automatic links preserve `exposure-review/1` and `exposure-review/2` via the `method` query parameter. New automatic and requested reviews use `exposure-review/3`. Requested snapshots retain their original inputs and scope.
 
 ### Independent check of the selection procedure
 
@@ -102,3 +102,23 @@ The larger development set uses eight directions, five known targets and three c
 2. Hold out a complete Gaia star in each detector and processing group. The inner loop selects the existing trend or median on the remaining stars. The candidate retains those selections. Where neither is selected and at least five eligible stars in the same exposure bracket the query in S/N, use their median log reduced χ². Otherwise keep the existing three-star comparison. All methods must respect the same passband, quality and S/N gates. Never flag an extrapolated prediction.
 3. Compare the new rule with the existing selection, nearest three and unconditional all-peer median. Compute absolute log prediction error, median per distinct star, then mean over scored stars. Also report equal-field averages, counts of scored directions and stars, and paired field resampling intervals. A field without a usable comparison contributes no error estimate.
 4. Adopt the candidate only if its mean star error falls against the existing selection and nearest three, its equal-field error also falls against the existing selection, and at least four independent fields have scored stars. Otherwise retain the existing selection. A small sample or a paired interval spanning zero precludes a claim of general improvement. This test concerns ranking unusual fits. It cannot validate a physical interpretation or a source detection.
+
+### Result of the eight-direction check
+
+The protocol and scorer were frozen in `53d64d6` before inspecting the held-out scores. All 96 exposures were measured. Of 711 valid Gaia profiles, 61 distinct stars in seven directions had at least one comparison. The eighth field had 22 profiles and no eligible prediction. The new fallback applied to 344 held-out profiles.
+
+| Mean absolute error of log reduced χ² | Three nearest | All matched | Previous selection | New rule |
+|---|---:|---:|---:|---:|
+| Development, 60 stars | 0.95071 | 0.86184 | 0.92969 | 0.90407 |
+| Independent, 61 stars | 0.85535 | 0.79118 | 0.84975 | 0.79169 |
+| Independent, equal weight per direction | 0.73494 | 0.68695 | 0.73140 | 0.68679 |
+
+Averaging stars, the reduction against the previous method was 6.83%. Four directions improved, one worsened and two tied. The paired field change was −0.04462. The descriptive 95% resampling interval from 20,000 draws with seed 77293861 was [−0.09509, +0.00013]. The direction of the effect is uncertain. The unconditional all-peer median was slightly better on the star average. It can extrapolate beyond the range of the comparison stars. The new rule met the stated conditions, so `field_fit/2` uses it for **review priority**. The number of review flags on the independent profiles went from 74 to 76. The physical cause of any of these flags is unknown.
+
+Run `PYTHONPATH=. python3 scripts/validate_fit_model.py --directory PATH --trials 125 --seed 903843` on a directory containing one saved investigation per direction. Use separate directories for development and test data. The script compares the production calculation with the specified candidate for every scored profile. With a synthetic stable trend the previous method flagged 6 profiles and the new rule flagged 15. With unstable trends the counts were 16 and 52. The approach is sensitive to changing image quality. Neither configuration supports an astrophysical classifier.
+
+### Inspecting reference dependence
+
+**Deep Dive → Automatic inspection → Read review report** shows the reduction in fit quality relative to local expectations. A Δ marks disagreement with the original three nearest stars or a flag changing under at least one supported peer omission. Expand a row, then **Remove a reference star**. The test freezes the selected model and its slope, omits one star in the current exposure, recomputes the predicted level and nearest-three gate, and lists losses of S/N support separately. This diagnoses dependence on local references. It does not refit the cross-image training slope. The flag threshold remains twice the prediction with a fit worse than all three nearest stars.
+
+Select a Gaia ID to reveal the relevant exposure. A–C identify the three nearest stars in signal-to-noise. A selected additional peer appears as D. Use the selector to switch D or remove it. **Frame target and stars** fits the selected references into the usable sky area. The link retains the pinned investigation, method, observation and star. A missing catalogue position remains unplotted.
