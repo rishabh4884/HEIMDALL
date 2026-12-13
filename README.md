@@ -54,7 +54,7 @@ measured outcomes: `docs/NASA_TARGET_MATRIX.md`; requirements: `docs/REQUIREMENT
 
 ## Other survey observations
 
-Use `python3 -m heimdall survey-history --target NASA-02` or supply `--ra` and `--dec` to look up 2MASS and NEOWISE photometry. [Survey history](docs/SURVEY_HISTORY.md) documents the independent quality screens, per-visit measurements, separate neighbouring positions and limits.
+Open **Survey history** on the sky to play NEOWISE visits, inspect frames and exclusions, mark an earlier 2MASS position or investigate a separate nearby source. Its linked window follows the active record. The command line also accepts `python3 -m heimdall survey-history --target NASA-02` or a position with `--ra` and `--dec`. See [Survey history](docs/SURVEY_HISTORY.md) for quality checks and limits.
 
 ## Web workbench
 

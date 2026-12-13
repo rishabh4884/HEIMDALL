@@ -4,6 +4,7 @@ import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
 import { renderChart } from "./charts.js";
 import { measurementWindow } from "./measurement-window.js";
+import { createSurveyTool } from "./survey-tool.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, investigationTarget, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
 import { JobTracker } from "./jobs.js";
@@ -49,6 +50,9 @@ const measurements = measurementWindow({
   act: el => el.dataset.action === "chart" ? changeChart(el.dataset.id) : runAction(el),
   onBlocked: () => { $("window-status").textContent = "The browser blocked the window. Measurements are available here. Allow pop-ups for this workbench to open it separately."; },
 });
+
+const surveys = createSurveyTool({ client, state, sky, openPanel, fieldCenter, download, stopPlayback,
+  openField: (ra, dec) => openRecord("field", null, { field: { ra, dec, radius: .05 } }) });
 
 function changeChart(kind) { state.chart = kind; renderVisuals(); syncUrl(false); }
 function toggleTable() { state.tableView = !state.tableView; renderVisuals(); syncUrl(false); }
@@ -527,6 +531,7 @@ function pick(item, overlaps = []) {
 
 function choose(item) {
   $("overlap").hidden = true;
+  if (item.kind === "survey") return surveys.pick(item.id);
   if (item.kind === "target") return openRecord("target", item.id);
   if (item.kind === "reference") return select("reference", item.id === "target-seed" ? "target" : "reference");
   if (item.kind) select(item.kind, item.id);
@@ -541,7 +546,7 @@ function showOverlap(items) {
 }
 
 function onRegion(items, skyPolygon, mode) {
-  const all = orderItems([...new Map(items.filter((i) => i.kind && i.kind !== "target").map((i) => [`${i.kind}:${i.id}`, i])).values()]);
+  const all = orderItems([...new Map(items.filter((i) => i.kind && !["target", "survey"].includes(i.kind)).map((i) => [`${i.kind}:${i.id}`, i])).values()]);
   const plottedTotal = list(state.doc?.measurements).length + list(state.map?.layers?.detections).length;
   const plottedNow = canvasLayers().detections.length;
   state.region = { items: all, mode, sky: skyPolygon, hidden: activeFilters().length ? Math.max(0, plottedTotal - plottedNow) : 0 };
@@ -727,6 +732,7 @@ function stopPlayback(reason) {
 }
 
 function play() {
+  surveys.pause();
   if (state.playing) return stopPlayback("by you");
   const eps = epochs();
   if (eps.length < 2) return;
@@ -1295,6 +1301,7 @@ function renderVisuals() {
   $("chart-table").setAttribute("aria-pressed", state.tableView);
   renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r));
   measurements.refresh();
+  surveys.sync();
   const key = `${state.gen}|${state.doc?.investigation_id || state.doc?.run_id || ""}`;
   if (key !== twinKey && !state.loading) { twinKey = key; twin.setContext(twinContext()); }
   renderFilterSummary();
@@ -1324,6 +1331,7 @@ function openPanel(panel) {
   if (panel === "deep-dive") { renderDive(); loadReviews(); }
   for (const b of document.querySelectorAll(".map-tools [data-panel]")) b.setAttribute("aria-expanded", b.dataset.panel === panel);
   twin.show(panel === "twin");
+  surveys.show(panel === "surveys");
   if (panel === "charts") renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r));
 }
 
@@ -1677,6 +1685,7 @@ function runAction(el) {
     case "system-status": return showSystem();
     case "preview": state.twinPair = null; return showPreview(id);
     case "inspect-path": return inspectCheck(id);
+    case "surveys": close(); return openPanel("surveys");
     case "followup": return planFollowup();
     case "followup-run": {
       const plan = state.trace[state.traceIndex]?.data;

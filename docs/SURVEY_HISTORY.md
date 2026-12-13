@@ -4,6 +4,15 @@ A SPHEREx measurement, a catalogue entry and a simulated source answer different
 
 ## Use
 
+Open **Survey history** from the sky or **Check other surveys** from an investigation. The linked window follows the active version or field. Use **Use map centre** to freeze an arbitrary direction, then **Return to selection** to resume. Browsing reads local records only. **Collect survey data** explicitly requests missing catalogues.
+
+- **Frame positions** fits the observations across the field, including proper motion. A blue dot marks a real NEOWISE exposure chosen closest to the W2 visit median, falling back to W1. An open circle marks the first excluded exposure when neither band passed. When the expected and measured positions are visibly separated, a cross and dashed segment show the offset. A diamond marks the 2MASS entry. The underlying mosaic is still SPHEREx.
+- Select a point, use arrow keys or drag the time slider. **Play** advances one observed visit per step. Horizontal spacing on the plot shows elapsed time. A hollow point on the *plot* means a sparse median. A cross on the plot means there is no retained magnitude for that visit and band. When neither band has any usable measurements the bars show matched frame counts instead.
+- Open **Individual exposures and exclusions** to inspect the exact frame, date and flags. The comparison section links the endpoints of the largest scaled change in each band. **Export record** saves the full analysis as JSON.
+- Numbered squares mark separate nearby locations. Pick one, then **Open selected position** to inspect its own history or **Investigate in SPHEREx** to open its coverage and analysis controls. Changing the selection starts no survey download.
+
+## Command line and API
+
 - Run `python3 -m heimdall survey-history --target NASA-02` for a saved target, or `python3 -m heimdall survey-history --ra 150.1 --dec 2.2` for an arbitrary fixed ICRS position. Add `--json` for matched exposures, quality flags, query URLs, hashes, dates and decisions.
 - `GET /api/v1/survey-history?version=tinv:...` or `?ra=150.1&dec=2.2` reads local status only. Use a URL encoder for a version with a positive declination. Send the same fields as JSON to `POST /api/v1/survey-history` to collect. A 202 response means collection started. Poll GET until the terminal response. The API uses the same optional bearer token as the workbench.
 - At most two positions collect at once, with one archive request per catalogue at a time. Each request has a 65-second maximum socket timeout, the configured timeout if lower, a 6 MiB response limit and a 16,000-row ceiling. An oversized or truncated table cannot become a partial scientific sample. An interrupted collection can be restarted. This background operation runs in the API process independently of the SPHEREx worker.

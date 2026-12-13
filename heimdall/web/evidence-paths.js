@@ -10,7 +10,8 @@ export function nextChecks(state) {
     ${stack([action(p.label, "inspect-path", p.problem)])}</article>`;
   return `<section class="next-checks" aria-label="Checks for this investigation">
     ${item(paths[0])}
-    ${archival(doc) ? stack([action("Plan a follow-up", "followup", doc.investigation_id, "Review settings, alternatives and transfer before running")]) : ""}
+    ${archival(doc) ? stack([action("Plan a follow-up", "followup", doc.investigation_id, "Review settings, alternatives and transfer before running"),
+      action("Check other surveys", "surveys", "", "Trace earlier positions and repeated infrared measurements")]) : ""}
     ${paths.length > 1 ? details(`Other checks (${paths.length - 1})`, paths.slice(1).map(item).join("")) : ""}
   </section>`;
 }

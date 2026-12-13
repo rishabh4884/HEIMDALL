@@ -439,6 +439,46 @@ try {
     assert((await text("#record")).includes("No changes are computed"), "refused comparison shows changes");
     return "comparable + refused pair";
   });
+  await check("survey history shares the selected visit, follows the active record and keeps other sources separate", async () => {
+    const before = posts.length;
+    await go("/?target=NASA-02");
+    await click('button[data-panel="surveys"]');
+    await waitFor('document.querySelector(".visit-hit,.visit-bar,.history-request,.survey-content .error")');
+    assert(posts.length === before, "opening the tool contacted an external survey");
+    if (!(await evaluate('return document.querySelectorAll(".visit-hit").length > 1'))) {
+      assert(await evaluate('return !!document.querySelector(".history-request,.visit-bar")'), "missing survey status");
+      return "explicit collection offered, no local visits";
+    }
+    await click("[data-history=fit]");
+    await click("[data-history=next]");
+    assert((await text("[data-count]")).startsWith("2 /"), "next visit did not advance");
+    await click(".visit-table summary");
+    await click(".frame-id");
+    assert(await evaluate('return document.querySelector("[data-marker-info]").textContent.includes(document.querySelector(".frame-id").dataset.index)'), "incorrect frame");
+    await click(".visit-table summary");
+    await shot("survey-positions");
+    await evaluate(`const op = window.open.bind(window);
+      window.open = (...args) => (window.historyWindow = op(...args));
+      document.querySelector("#survey-popout").click(); window.open = op;`, true);
+    await waitFor('window.historyWindow?.document.querySelector(".visit-hit")');
+    assert(await evaluate('return historyWindow.document.querySelector("[data-visit]").value === "1"'), "lost time on detach");
+    await evaluate('historyWindow.document.querySelector("[data-history=back]").click()');
+    await click('button[data-panel="surveys"]');
+    assert((await text("[data-count]")).startsWith("1 /"), "side and linked window diverged");
+    if (await evaluate('return !!document.querySelector(".position-choice")')) {
+      await click(".position-choice");
+      await click("[data-history=branch]");
+      await waitFor('document.querySelector("#survey-content h3").textContent.includes("ICRS")');
+      assert(await evaluate('return document.querySelector("#survey-legend").hidden'), "retained stale markers");
+    }
+    await click('button[data-panel="objects"]');
+    await click('.library-item[data-id="NASA-01"]');
+    await waitFor('historyWindow.document.title.includes("Barnard")');
+    await evaluate('historyWindow.close()');
+    await waitFor('document.querySelector("#survey-legend").hidden');
+    assert(posts.length === before, "browsing must never start a survey job");
+    return "source switch, exposure, chart and pop-out linked";
+  });
   await check("native measurements window follows the sky and returns an exact observation selection", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector("#qa-title")`);

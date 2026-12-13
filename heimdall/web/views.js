@@ -126,6 +126,7 @@ function coveragePage(state) {
   if (!c) return state.panelErrors.coverage ? empty(`Coverage unavailable: ${state.panelErrors.coverage}`, true) : empty("Checking indexed coverage…");
   return `<section class="quick-answer"><h3>Coverage only</h3><p>${h(label(c.readiness))}. Browsing reads the metadata index; it has not downloaded images or run any analysis.</p></section>
     ${para(c.message || c.note)}
+    ${action("Check other surveys here", "surveys", "", "Look for repeated infrared measurements and nearby sources")}
     ${facts([["Requested cone", `${number(f.ra, 5)}, ${number(f.dec, 5)} r=${number(f.radius, 3)}°`], ["Queried cone", c.queried_cone ? `r=${number(c.queried_cone.radius_deg, 3)}° (${c.queried_cone.snapped ? "snapped to grid" : "exact"})` : null],
       ["Indexed observations (metadata)", c.n_observations], ["Index as of", c.index_as_of], ["Rows loaded", list(c.observations).length]])}
     <p class="compact">Metadata coverage ≠ downloaded data ≠ analysed data. Run an investigation explicitly to analyse this region.</p>
