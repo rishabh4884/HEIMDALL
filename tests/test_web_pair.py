@@ -46,6 +46,34 @@ class PairTests(unittest.TestCase):
         q = {"a": [a], "b": [b], "ra": ["30.0"], "dec": ["-10.0"], "npix": ["48"], "size_arcsec": ["180"]} | {k: [str(v)] for k, v in extra.items()}
         return self.api.handle("GET", "/api/v1/evidence/pair", q, None)[1]
 
+    def test_native_sky_layer_is_checksum_bound_and_retains_detector_orientation(self):
+        import numpy as np
+        from astropy.io import fits
+        from astropy.wcs import WCS
+
+        path = self.gen.files[0]
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        uri = "/api/v1/evidence/sky-image"
+        result = self.api.handle("GET", uri, {"sha256":[sha]}, None)[1]
+        self.assertEqual(result["sha256"],sha)
+        self.assertTrue(result["synthetic"])
+        self.assertFalse(result["cropped"])
+        self.assertEqual(len(result["icrs_deg"]), (result["mesh_cells"]+1)**2)
+        data = np.frombuffer(base64.b64decode(result["brightness_f32le"]),dtype="<f4").reshape(64,64)
+        mask = np.frombuffer(base64.b64decode(result["mask_u8"]),dtype="u1").reshape(64,64)
+        with fits.open(path) as hdus:
+            native = hdus["IMAGE"]
+            np.testing.assert_allclose(data[mask!=2],native.data[mask!=2],rtol=1.e-6)
+            wcs = WCS(native.header, fix=False).celestial
+            np.testing.assert_allclose(result["icrs_deg"][0],wcs.pixel_to_world_values(-.5,-.5),atol=1.e-8)
+            np.testing.assert_allclose(result["icrs_deg"][-1],wcs.pixel_to_world_values(63.5,63.5),atol=1.e-8)
+        json.dumps(result,allow_nan=False)
+        for q,status in [({"sha256":["abc"]},400),({"sha256":[sha],"x":["3"]},400),
+                         ({"sha256":[sha],"x":["99"],"y":["10"]},400),({"sha256":["f"*64]},404)]:
+            with self.assertRaises(ApiError) as exc:
+                self.api.handle("GET",uri,q,None)
+            self.assertEqual(exc.exception.status,status)
+
     def test_same_detector_pair_is_aligned_north_up_and_differenced_with_caveats(self):
         same = [s for s, (det, _) in self.files.items() if det == 1]
         out = self.pair(same[0], same[1])

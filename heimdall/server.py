@@ -194,6 +194,19 @@ class Api:
             if not obs and not sha:
                 raise ApiError(400, "INPUT_INVALID", "give obs_id or sha256")
             return 200, lookup(self.engine, obs_id=obs, sha256=sha)
+        if route == ("GET", "evidence") and p == ["evidence", "sky-image"]:
+            from .web_image import sky_image
+            sha = query.get("sha256", [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{64}", sha) or ("x" in query) != ("y" in query):
+                raise ApiError(400, "INPUT_INVALID", "Supply a science product checksum and optionally both pixel coordinates.")
+            try:
+                image = sky_image(self.svc, Path(self.engine.settings.cache_dir), sha,
+                                  *[_num(query, k, -1., 65536.) for k in ("x","y") if k in query])
+            except ValueError as exc:
+                raise ApiError(400, "INPUT_INVALID", str(exc)) from None
+            if image is None:
+                raise ApiError(404, "NOT_FOUND", "No verified FITS image and sky coordinates are available locally.")
+            return 200, image
         if route == ("GET", "evidence") and p == ["evidence", "preview"]:
             from .web_preview import cached_preview
             sha = query.get("sha256", [""])[0]
