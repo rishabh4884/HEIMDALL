@@ -45,13 +45,15 @@ All five lacked enough comparable photometry for a variability verdict. The appa
 A significance is validated only for its scope cell:
 
 ```
-<cell kind> | <data origin: REAL or SYNTHETIC> | <release> | <engine config hash>
+<cell kind> | <data origin: REAL or SYNTHETIC> | <release> | <engine config hash> | <field input hash>
 ```
+
+The field input hash covers the requested region, analysed observation IDs and product checksums, pixel windows, releases, applied calibration products, stationary control selection, and pipeline and validation method versions. Repeating the same experiment with a different display label retains its identity. A different region, exposure set or calibration needs its own controls. Previously saved records remain readable. A new candidate reports `OUT_OF_SCOPE` when only another field or an older unbound validation record is available. Both component controls for a transient must match its field.
 
 Cell kinds: `VARIABILITY_SIGNIFICANCE`, `MOTION_SIGNIFICANCE`,
 `DETECTION_FALSE_POSITIVE`, `DETECTION_PHOTOMETRY`, `TRANSIENT_SIGNIFICANCE`
 (needs both the variability and false-positive cells) and
-`MOVING_OBJECT_LINKING` (no procedure yet, so always `NO_CONTROL_RUN`).
+`MOVING_OBJECT_LINKING` (the moving-object injection procedure).
 Because the data origin is part of the cell, **synthetic runs can never
 validate real-data candidates**. Any configuration change produces a new hash,
 so earlier validation no longer applies.
@@ -75,7 +77,7 @@ or unresolved critical check. These invariants are enforced by
 | Procedure | Cell | Trials | Criteria (provisional) |
 |---|---|---|---|
 | `independent_numerical_checks` | none (`MATHEMATICAL`) | 8 checks | all pass |
-| `injection_recovery` | `DETECTION_PHOTOMETRY` | PSF-model sources at SNR 2-10 injected into each image, detection re-run | >= 100 recovered at SNR >= 5; flux-pull std and median-based position ratio both in [0.8, 1.25] |
+| `injection_recovery` | `DETECTION_PHOTOMETRY` | PSF-model sources at SNR 2-10 injected into each image, detection re-run | >= 100 finite flux pulls and >= 100 usable positions among recoveries at SNR >= 5; flux-pull std and median-based position ratio both in [0.8, 1.25] |
 | `null_detection_inverted` | `DETECTION_FALSE_POSITIVE` | detection on sign-inverted images | 95% Poisson interval of false detections per image at the operating threshold: upper <= 0.1 validates, lower > 0.1 is miscalibrated |
 | `null_variability_constant_sources` | `VARIABILITY_SIGNIFICANCE` | constant flat-spectrum sources injected at empty positions; forced photometry in every covering image; one constant-flux chi-square per position and detector | >= 100 trials; KS p >= 0.01 against Uniform(0,1); no significant excess of p < alpha_watch (binomial p >= 0.01) |
 | `null_motion_stationary_sources` | `MOTION_SIGNIFICANCE` | stationarity test on sources with grade A/B in >= 3 images over >= 2 epochs. With a completed Gaia query the controls are Gaia DR3 stars with catalogued proper motion < 10 mas/yr (`control_definition = GAIA_QUASI_STATIONARY`); otherwise detected sources assumed stationary (`ASSUMED_STATIONARY`) | same as above |
@@ -120,6 +122,22 @@ what it establishes and what it does not.
   promotion of any detection-based or transient candidate in this scope.
 
 Moving-object injection correction (validation-1.3.0): the saved 100-experiment real-data run, re-evaluated offline, moves from validation-1.2's 92/100 recovered with 49 'false links' (UNVALIDATED) to 60/100 recovered with 71 definite spurious tracks plus 10 ambiguous (MISCALIBRATED). See `docs/VERIFICATION_REAL_DATA.md` follow-up notes; this is a measurement-method correction, not a linker change.
+
+### Recovery checks on unnamed positions
+
+The five off-target positions listed above were also tested with the blind field pipeline, six checksum-matched exposures per position, a 0.03-degree radius, a 0.06-degree cutout and no external catalogue queries. Each exposure requested 20 isolated point-source placements cycling through nominal SNR 2, 3, 4, 5, 6, 8 and 10. The local FITS adapter used the PSF information available from the images. Crowding, finite image area, margins and masks limit placement. An unplaced trial provides no recovery measurement.
+
+| Parent field | Requested | Placed | Recovered across tested SNRs | Peaks in 6 sign-inverted images at 5σ |
+|---|---:|---:|---:|---:|
+| Barnard’s Star | 120 | 0 | — | 150 |
+| Epsilon Indi B | 120 | 5 | 1 | 57 |
+| WISE 0855 | 120 | 29 | 10 | 1 |
+| RW Aur | 120 | 4 | 1 | 0 |
+| R Dra | 120 | 23 | 3 | 75 |
+
+These are comparisons between the available cutouts. The peaks in inverted images measure susceptibility to sign-symmetric noise and residual structure. Counting positive-image artefacts requires separate evidence. A zero count in six searchable exposures still has a two-sided 95% Poisson upper bound of 0.615 peaks per exposure.
+
+New records include placement and recovery counts per exposure, recovery fractions and pointwise 95% Wilson intervals by SNR, and the number of searchable pixels for each inverted-image control. An exposure with no eligible pixels is excluded from the rate denominator. A numerical completeness limit requires SNR bins with intervals on opposite sides of the target recovery fraction and a unique upward crossing between them. The interpolation is descriptive. Its SNR bracket is not a simultaneous confidence interval for the population threshold.
 
 ## Known limits
 

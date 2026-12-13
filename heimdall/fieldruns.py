@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from .dataservice.inventory import now_iso
 from .dataservice.schemas import JOB_TO_READINESS, JobState, Readiness, digest
-from .pipeline.runner import InvestigationRequest
+from .pipeline.runner import PIPELINE_VERSION, InvestigationRequest
 
 KIND_FIELD = "FIELD_INVESTIGATION"
 FIELDS = ("ra_deg", "dec_deg", "radius_deg", "detectors", "mjd_start", "mjd_end", "max_observations", "cutout_size_deg", "context")
@@ -26,7 +26,7 @@ def _request(payload: dict) -> InvestigationRequest:
 
 
 def _key(engine, payload: dict, manifest_id: str | None) -> str:
-    return "frun:" + digest([payload, engine.config.hash, manifest_id], 20)
+    return "frun:" + digest([PIPELINE_VERSION, payload, engine.config.hash, manifest_id], 20)
 
 
 def _stored_run(engine, key: str) -> dict | None:

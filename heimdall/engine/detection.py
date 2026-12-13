@@ -46,7 +46,7 @@ from .skygeom import offsets_arcsec
 from .stats import mad_std
 
 DETECTION_METHOD_ID = "matched_filter_psf_fit"
-DETECTION_METHOD_VERSION = "1.0.1"
+DETECTION_METHOD_VERSION = "1.0.2"
 MJY_TO_UJY = 1e12
 # Relative standard error of a MAD-based standard deviation for Gaussian data: 1 / sqrt(2 x 0.3675).
 MAD_STD_RELATIVE_SE = 1.1664
@@ -340,6 +340,7 @@ class DetectionRun:
     psf: dict | None
     method_id: str = DETECTION_METHOD_ID
     method_version: str = DETECTION_METHOD_VERSION
+    searchable_pixels: int = 0
 
 
 def _parabola_offset(sm: float, s0: float, sp: float) -> float:
@@ -372,7 +373,12 @@ def detect(an: ImageAnalysis, config: EngineConfig, *, threshold_sigma: float | 
     interior = np.zeros(snr.shape, dtype=bool)
     if ny_a > 2 * m and nx_a > 2 * m:
         interior[m:ny_a - m, m:nx_a - m] = True
-    peaks = (snr == maximum_filter(snr, size=3, mode="nearest")) & (snr >= thr) & interior & ~an.bad & ok
+    searchable = interior & ~an.bad & ok
+    n_searchable = int(np.count_nonzero(searchable))
+    if not n_searchable:
+        return DetectionRun(status="INSUFFICIENT_INPUTS", reasons=["NO_SEARCHABLE_PIXELS"], accepted=[], rejected=[],
+                            n_peaks=0, noise={}, nominal_false_positives=None, nominal_note="", **base)
+    peaks = (snr == maximum_filter(snr, size=3, mode="nearest")) & (snr >= thr) & searchable
     ys, xs = np.nonzero(peaks)
     order = np.argsort(-snr[ys, xs], kind="stable")
     kept: list[int] = []
@@ -432,9 +438,9 @@ def detect(an: ImageAnalysis, config: EngineConfig, *, threshold_sigma: float | 
         r.quality_grade, r.quality_reasons = quality_grade(r, config, blend_px)
 
     noise = noise_diagnostics(an, snr, ok & interior, accepted, config)
-    n_indep = float((interior & ~an.bad).sum()) * float(np.sum(kernel * kernel))
+    n_indep = n_searchable * float(np.sum(kernel * kernel))
     return DetectionRun(status="COMPLETED", reasons=[], accepted=accepted, rejected=rejected, n_peaks=len(kept),
-                        noise=noise, nominal_false_positives=n_indep * float(ndtr(-thr)),
+                        noise=noise, searchable_pixels=n_searchable, nominal_false_positives=n_indep * float(ndtr(-thr)),
                         nominal_note="approximation: independent PSF footprints (N = pixels x sum P^2), Gaussian noise",
                         **base)
 

@@ -9,7 +9,7 @@ Verification levels (what a run can establish):
 - ``REAL_DATA_EMPIRICAL``: statistics of real data under a stated null
   (inverted images, empty positions, sources assumed stationary).
 
-A significance scope cell is (kind | data origin | release | config hash).
+A significance scope cell also binds the calibration to the field and exposure inputs.
 Validity states for a cell:
 - ``VALIDATED_FOR_CONFIG``: the cell's null procedure ran with at least
   ``min_null_trials`` trials and met its frozen criteria (KS p-value uniformity
@@ -49,7 +49,9 @@ from .temporal import build_epochs
 # 1.1.0: precision-aware noise-model calibration; injection SNR bins shared across images.
 # 1.2.0: moving-object injection-recovery, PSF-mismatch sensitivity, Gaia quasi-stationary motion controls.
 # 1.3.0: moving-object injection uses explicit truth attribution, pure/mixed/ambiguous/no-body tracks and a duplicate policy.
-VALIDATION_VERSION = "validation-1.3.0"
+# 1.4.0: validation applies to the tested field, exposure products, calibration and control selection.
+# 1.4.1: limits require a bracketed recovery curve; report actual test denominators.
+VALIDATION_VERSION = "validation-1.4.1"
 CELL_KINDS = {"VARIABILITY": "VARIABILITY_SIGNIFICANCE", "MOTION": "MOTION_SIGNIFICANCE",
               "TRANSIENT": "TRANSIENT_SIGNIFICANCE", "TRACK": "MOVING_OBJECT_LINKING"}
 
@@ -73,14 +75,15 @@ class ValidationRun:
     does_not_establish: str
 
 
-def scope_cell(cell_kind: str, origin: str, release: str, config_hash: str) -> str:
-    return f"{cell_kind}|{origin}|{release}|{config_hash}"
+def scope_cell(cell_kind: str, origin: str, release: str, config_hash: str, field_id: str | None = None) -> str:
+    family = f"{cell_kind}|{origin}|{release}|{config_hash}"
+    return f"{family}|{field_id}" if field_id else family
 
 
 def _run(procedure: str, level: str, cell_kind: str | None, scope: dict, sample: int, metrics: dict, criteria: dict,
          outcome: str, reasons: list[str], establishes: str, not_establish: str) -> ValidationRun:
     created = datetime.now(UTC).isoformat()
-    cell = scope_cell(cell_kind, scope["origin"], scope["release"], scope["config_hash"]) if cell_kind else None
+    cell = scope_cell(cell_kind, scope["origin"], scope["release"], scope["config_hash"], scope.get("field_id")) if cell_kind else None
     digest = hashlib.sha256(json.dumps([procedure, cell, created, sample], default=str).encode()).hexdigest()[:12]
     return ValidationRun(run_id=f"V-{procedure}-{digest}", procedure=procedure, procedure_version=VALIDATION_VERSION,
                          verification_level=level, cell_kind=cell_kind, scope=scope, scope_cell=cell, created_at=created,
@@ -134,6 +137,26 @@ def _empty_positions(an: ImageAnalysis, avoid: list[tuple[float, float]], rng: n
     return chosen
 
 
+def _recovery_threshold(bins: list[dict], target: float) -> dict:
+    """Interpolate only within an SNR range bracketed by pointwise Wilson intervals."""
+    tested = sorted((b for b in bins if b["injected"]), key=lambda b: b["snr"])
+    below = [b for b in tested if b["interval_95"][1] < target]
+    above = [b for b in tested if b["interval_95"][0] >= target]
+    result = {"target": target, "snr": None, "snr_bracket": None, "status": "UNRESOLVED"}
+    if not below or not above:
+        return result
+    lower, upper = below[-1]["snr"], above[0]["snr"]
+    if lower >= upper:
+        return result | {"status": "INCONSISTENT_WITH_MONOTONIC_RECOVERY"}
+    within = [b for b in tested if lower <= b["snr"] <= upper]
+    crossings = [(a, b) for a, b in zip(within, within[1:]) if a["completeness"] < target <= b["completeness"]]
+    if len(crossings) != 1:
+        return result | {"status": "AMBIGUOUS_CROSSING", "snr_bracket": [lower, upper]}
+    a, b = crossings[0]
+    fraction = (target - a["completeness"]) / (b["completeness"] - a["completeness"])
+    return result | {"status": "BRACKETED", "snr": a["snr"] + fraction * (b["snr"] - a["snr"]), "snr_bracket": [lower, upper]}
+
+
 def injection_recovery(analyses: dict[str, ImageAnalysis], runs: dict[str, DetectionRun], config: EngineConfig,
                        scope: dict, rounds: int = 6) -> ValidationRun:
     """Inject PSF-model point sources at a grid of SNRs, re-run detection, measure completeness and calibration."""
@@ -143,9 +166,15 @@ def injection_recovery(analyses: dict[str, ImageAnalysis], runs: dict[str, Detec
     results = []
     flux_sigmas = []
     grid_index = 0  # shared across images, so small images that fit few injections still cover every SNR bin
+    by_observation = []
     for obs_id in sorted(analyses):
         an = analyses[obs_id]
-        if an.image.psf is None or obs_id not in runs:
+        run = runs.get(obs_id)
+        image_row = {"obs_id": obs_id, "detector": an.image.meta.detector, "requested": v.injections_per_image,
+                     "injected": 0, "recovered": 0, "reason": None}
+        by_observation.append(image_row)
+        if an.image.psf is None or run is None or run.status != "COMPLETED":
+            image_row["reason"] = ", ".join(run.reasons) if run and run.reasons else "NO_BASELINE_DETECTION_RUN"
             continue
         rng = _rng(config, f"inject:{obs_id}")
         originals = [(d.x, d.y) for d in runs[obs_id].accepted + runs[obs_id].rejected]
@@ -178,13 +207,17 @@ def injection_recovery(analyses: dict[str, ImageAnalysis], runs: dict[str, Detec
                 best = min(new_run.accepted, key=lambda d: math.hypot(d.x - x, d.y - y), default=None)
                 ok = best is not None and math.hypot(best.x - x, best.y - y) <= v.match_radius_px
                 row = {"obs_id": obs_id, "snr_true": snr, "recovered": bool(ok)}
+                image_row["injected"] += 1
                 if ok:
+                    image_row["recovered"] += 1
                     ra_t, dec_t = an.image.pixel_to_world(x, y)
                     delta = offsets_arcsec(best.ra, best.dec, float(ra_t), float(dec_t))
                     row["flux_pull"] = (best.amplitude - amp) / best.amplitude_sigma if best.amplitude_sigma > 0 else math.nan
                     row["position_d2"] = float(delta @ np.linalg.solve(best.cov(), delta)) if best.astrometry_usable else math.nan
                 results.append(row)
             originals = originals + [(x, y) for x, y, _, _ in truth]
+        if k < v.injections_per_image:
+            image_row["reason"] = "FEWER_USABLE_ISOLATED_POSITIONS_THAN_REQUESTED"
     by_snr = []
     for s in grid:
         rows = [r for r in results if r["snr_true"] == s]
@@ -192,14 +225,8 @@ def injection_recovery(analyses: dict[str, ImageAnalysis], runs: dict[str, Detec
         lo, hi = wilson_interval(n_rec, len(rows)) if rows else (None, None)
         by_snr.append({"snr": s, "injected": len(rows), "recovered": n_rec,
                        "completeness": n_rec / len(rows) if rows else None, "interval_95": [lo, hi]})
-    limit = None
-    pts = [(b["snr"], b["completeness"]) for b in by_snr if b["completeness"] is not None]
-    for (s1, c1), (s2, c2) in zip(pts, pts[1:]):
-        if c1 < v.completeness_target <= c2:
-            limit = s1 + (v.completeness_target - c1) * (s2 - s1) / (c2 - c1)
-            break
-    if limit is None and pts and pts[0][1] >= v.completeness_target:
-        limit = pts[0][0]
+    crossing = _recovery_threshold(by_snr, v.completeness_target)
+    limit = crossing["snr"]
     pulls = [r["flux_pull"] for r in results if r.get("recovered") and r["snr_true"] >= 5]
     d2 = [r["position_d2"] for r in results if r.get("recovered") and r["snr_true"] >= 5 and math.isfinite(r.get("position_d2", math.nan))]
     ps = pull_summary(np.array(pulls))
@@ -208,17 +235,19 @@ def injection_recovery(analyses: dict[str, ImageAnalysis], runs: dict[str, Detec
     pos_ratio_mean = math.sqrt(float(np.mean(d2)) / 2.0) if d2 else None
     frac68 = float(np.mean(np.array(d2) <= 2.2958)) if d2 else None
     median_sigma = float(np.median(flux_sigmas)) if flux_sigmas else None
-    metrics = {"n_injected": len(results), "completeness_by_snr": by_snr,
-               f"snr_at_{int(v.completeness_target * 100)}pct_completeness": limit,
+    metrics = {"n_injected": len(results), "completeness_by_snr": by_snr, "by_observation": by_observation,
+               "n_requested": len(by_observation) * v.injections_per_image, "n_usable_positions_snr_ge_5": len(d2),
+               "completeness_crossing": crossing, f"snr_at_{int(v.completeness_target * 100)}pct_completeness": limit,
                "median_flux_sigma_ujy": median_sigma,
                "flux_limit_ujy_at_target": limit * median_sigma if limit and median_sigma else None,
                "flux_pull": {"n": ps.n, "mean": ps.mean, "std": ps.std},
                "position_calibration_ratio": pos_ratio, "position_calibration_ratio_from_mean": pos_ratio_mean,
                "position_fraction_within_68pct_region": frac68}
-    criteria = {"min_recovered_snr_ge_5": v.min_null_trials, "pull_std_range": [config.quality.noise_ratio_low, config.quality.noise_ratio_high],
+    criteria = {"min_recovered_snr_ge_5": v.min_null_trials, "min_usable_positions_snr_ge_5": v.min_null_trials,
+                "pull_std_range": [config.quality.noise_ratio_low, config.quality.noise_ratio_high],
                 "position_ratio_range": [config.quality.noise_ratio_low, config.quality.noise_ratio_high]}
     lo, hi = config.quality.noise_ratio_low, config.quality.noise_ratio_high
-    if ps.n < v.min_null_trials or not d2:
+    if ps.n < v.min_null_trials or len(d2) < v.min_null_trials:
         outcome, reasons = "UNVALIDATED", [ValidityReason.INSUFFICIENT_SAMPLE.value]
     elif lo <= ps.std <= hi and pos_ratio is not None and lo <= pos_ratio <= hi:
         outcome, reasons = "VALIDATED_FOR_CONFIG", []
@@ -227,7 +256,7 @@ def injection_recovery(analyses: dict[str, ImageAnalysis], runs: dict[str, Detec
     level = "SYNTHETIC_INJECTION" if scope["origin"] == "SYNTHETIC" else "REAL_DATA_INJECTION"
     return _run("injection_recovery", level, "DETECTION_PHOTOMETRY", scope, len(results), metrics, criteria, outcome, reasons,
                 "completeness, flux and position uncertainty calibration for injected PSF-model point sources in these images",
-                "performance for sources the PSF model does not describe, photon noise of bright sources, moving-object linking")
+                "crowded or masked positions excluded from placement, non-model PSFs, source photon noise and moving-object linking")
 
 
 def null_detection(analyses: dict[str, ImageAnalysis], config: EngineConfig, scope: dict,
@@ -243,19 +272,28 @@ def null_detection(analyses: dict[str, ImageAnalysis], config: EngineConfig, sco
     """
     op = config.detection.threshold_sigma
     tol = config.validation.max_false_detections_per_image
-    n_img = len(analyses)
     rows = []
     for t in sorted(set(thresholds) | {op}):
         observed, expected = 0, 0.0
+        by_image = []
+        n_img = 0
         for obs_id in sorted(analyses):
             run = detect(analyses[obs_id], config, threshold_sigma=t, invert=True)
+            tested = run.status == "COMPLETED" and run.searchable_pixels > 0
+            by_image.append({"obs_id": obs_id, "detector": analyses[obs_id].image.meta.detector, "searchable_pixels": run.searchable_pixels,
+                             "observed": len(run.accepted) if tested else None, "reasons": run.reasons})
+            if not tested:
+                continue
+            n_img += 1
             observed += len(run.accepted)
             expected += run.nominal_false_positives or 0.0
         lo, hi = poisson_interval(observed)
-        rows.append({"threshold_sigma": t, "observed": observed, "per_image": observed / n_img if n_img else None,
+        rows.append({"threshold_sigma": t, "observed": observed if n_img else None, "per_image": observed / n_img if n_img else None,
+                     "n_tested_images": n_img, "by_observation": by_image,
                      "per_image_interval_95": [lo / n_img, hi / n_img] if n_img else None,
-                     "nominal_independent_footprint_approximation": expected, "operating": t == op})
+                     "nominal_independent_footprint_approximation": expected if n_img else None, "operating": t == op})
     at_op = next(r for r in rows if r["operating"])
+    n_img = at_op["n_tested_images"]
     lo_rate, hi_rate = at_op["per_image_interval_95"] if n_img else (math.nan, math.nan)
     if n_img and lo_rate > tol:
         outcome, reasons = "MISCALIBRATED", [ValidityReason.CRITERIA_FAILED.value]
@@ -265,7 +303,7 @@ def null_detection(analyses: dict[str, ImageAnalysis], config: EngineConfig, sco
         outcome, reasons = "UNVALIDATED", [ValidityReason.INSUFFICIENT_SAMPLE.value]
     level = "SYNTHETIC_INJECTION" if scope["origin"] == "SYNTHETIC" else "REAL_DATA_EMPIRICAL"
     return _run("null_detection_inverted", level, "DETECTION_FALSE_POSITIVE", scope, n_img,
-                {"by_threshold": rows, "n_images": n_img, "operating_threshold_sigma": op},
+                {"by_threshold": rows, "n_images": n_img, "n_input_images": len(analyses), "operating_threshold_sigma": op},
                 {"max_false_detections_per_image": tol, "decision": "95% Poisson interval of the per-image rate"},
                 outcome, reasons,
                 "the false-detection rate per image at the operating threshold for noise-like (sign-symmetric) fluctuations",
@@ -943,11 +981,13 @@ class ValidationRegistry:
         matching = [r for r in self._runs if r.get("scope_cell") == cell]
         return max(matching, key=lambda r: r["created_at"]) if matching else None
 
-    def _cell_validity(self, cell_kind: str, origin: str, release: str, config_hash: str) -> Validity:
-        cell = scope_cell(cell_kind, origin, release, config_hash)
-        run = self.latest(cell)
+    def _cell_validity(self, cell_kind: str, origin: str, release: str, config_hash: str, field_id: str | None) -> Validity:
+        family = scope_cell(cell_kind, origin, release, config_hash)
+        cell = scope_cell(cell_kind, origin, release, config_hash, field_id)
+        run = self.latest(cell) if field_id else None
         if run is None:
-            return Validity.unvalidated(ValidityReason.NO_CONTROL_RUN, scope_cell=cell)
+            other = any(r.get("scope_cell") == family or (r.get("scope_cell") or "").startswith(family + "|") for r in self._runs)
+            return Validity.unvalidated(ValidityReason.OUT_OF_SCOPE if other else ValidityReason.NO_CONTROL_RUN, scope_cell=cell)
         if run["outcome"] == "VALIDATED_FOR_CONFIG":
             return Validity(state=ValidityState.VALIDATED_FOR_CONFIG, scope_cell=cell, validation_run_ref=run["run_id"])
         if run["outcome"] == "MISCALIBRATED":
@@ -956,11 +996,11 @@ class ValidationRegistry:
         reasons = [ValidityReason(r) for r in run.get("reasons", []) if r in ValidityReason.__members__]
         return Validity.unvalidated(*(reasons or [ValidityReason.INSUFFICIENT_SAMPLE]), scope_cell=cell)
 
-    def validity_for(self, candidate_key: str, origin: str, release: str, config_hash: str) -> Validity:
+    def validity_for(self, candidate_key: str, origin: str, release: str, config_hash: str, *, field_id: str | None = None) -> Validity:
         if candidate_key == "TRANSIENT":
-            first = self._cell_validity("VARIABILITY_SIGNIFICANCE", origin, release, config_hash)
-            second = self._cell_validity("DETECTION_FALSE_POSITIVE", origin, release, config_hash)
-            cell = scope_cell("TRANSIENT_SIGNIFICANCE", origin, release, config_hash)
+            first = self._cell_validity("VARIABILITY_SIGNIFICANCE", origin, release, config_hash, field_id)
+            second = self._cell_validity("DETECTION_FALSE_POSITIVE", origin, release, config_hash, field_id)
+            cell = scope_cell("TRANSIENT_SIGNIFICANCE", origin, release, config_hash, field_id)
             if first.state is ValidityState.VALIDATED_FOR_CONFIG and second.state is ValidityState.VALIDATED_FOR_CONFIG:
                 return Validity(state=ValidityState.VALIDATED_FOR_CONFIG, scope_cell=cell,
                                 validation_run_ref=f"{first.validation_run_ref}+{second.validation_run_ref}")
@@ -970,4 +1010,4 @@ class ValidationRegistry:
                                     validation_run_ref=part.validation_run_ref)
             bad = first if first.state is not ValidityState.VALIDATED_FOR_CONFIG else second
             return Validity.unvalidated(*bad.reasons, scope_cell=cell)
-        return self._cell_validity(CELL_KINDS[candidate_key], origin, release, config_hash)
+        return self._cell_validity(CELL_KINDS[candidate_key], origin, release, config_hash, field_id)

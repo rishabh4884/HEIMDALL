@@ -10,6 +10,7 @@ import numpy as np
 from astropy.io import fits
 
 from heimdall.contracts import DataOrigin
+from heimdall.engine import validation
 from heimdall.engine.config import EngineConfig
 from heimdall.engine.detection import add_point_sources, detect, fit_psf, forced_photometry, prepare
 from heimdall.engine.skygeom import angular_separation_deg
@@ -149,6 +150,22 @@ class DetectionTests(unittest.TestCase):
     def test_inverted_image_has_no_bright_false_detections(self):
         neg = detect(self.an, CFG, invert=True)
         self.assertLessEqual(len(neg.accepted), 1)
+
+    def test_unsearchable_exposure_is_excluded_from_false_alarm_denominator(self):
+        from dataclasses import replace
+        masked = replace(self.an, bad=np.ones_like(self.an.bad), weight=np.zeros_like(self.an.weight))
+        scope = {"origin": "SYNTHETIC", "release": "r", "config_hash": CFG.hash}
+        for data, tested in [({"good": self.an, "masked": masked}, 1), ({"masked": masked}, 0)]:
+            run = validation.null_detection(data, CFG, scope)
+            op = next(row for row in run.metrics["by_threshold"] if row["operating"])
+            self.assertEqual((run.sample_size, op["n_tested_images"]), (tested, tested))
+            bad = next(row for row in op["by_observation"] if row["obs_id"] == "masked")
+            self.assertIsNone(bad["observed"])
+            self.assertEqual(bad["reasons"], ["NO_SEARCHABLE_PIXELS"])
+            if not tested:
+                self.assertIsNone(op["per_image_interval_95"])
+                self.assertIsNone(op["observed"])
+                self.assertEqual(run.outcome, "UNVALIDATED")
 
     def test_injected_source_position_and_flux(self):
         x, y, snr = 40.3, 55.7, 30.0

@@ -207,6 +207,16 @@ class FailureModeTests(unittest.TestCase):
             if r["scope_cell"]:
                 self.assertIn("|SYNTHETIC|", r["scope_cell"])
         self.assertEqual(next(r for r in runs if r["procedure"] == "independent_numerical_checks")["outcome"], "PASSED")
+        scope = result["validation"]["scope"]
+        same, _ = self.engine.investigate(self.request(self.gen.directory, label="unrelated name"), save=False)
+        shifted, _ = self.engine.investigate(self.request(self.gen.directory, ra_deg=scope["region"][0] + .001), save=False)
+        self.assertEqual(scope["field_id"], same["validation"]["scope"]["field_id"])
+        self.assertNotEqual(scope["field_id"], shifted["validation"]["scope"]["field_id"])
+        injection = next(r["metrics"] for r in runs if r["procedure"] == "injection_recovery")
+        self.assertEqual(injection["n_injected"], sum(row["injected"] for row in injection["by_observation"]))
+        self.assertEqual(sum(b["recovered"] for b in injection["completeness_by_snr"]),
+                         sum(row["recovered"] for row in injection["by_observation"]))
+        self.assertTrue(all(r["scope_cell"].endswith(scope["field_id"]) for r in runs if r["scope_cell"]))
         real = self.engine.validation.validity_for("VARIABILITY", "REAL", "SYNTHETIC", self.engine.config.hash)
         self.assertEqual(real.state.value, "UNVALIDATED")
 

@@ -29,6 +29,7 @@ from .. import SCHEMA_VERSION, __version__
 from ..config import Settings
 from ..contracts import (Association, CandidateKind, DataOrigin, ErrorCode, ErrorInfo, FailedItem, HeimdallError,
                          ResultOutcome, ValueClass)
+from ..data_access.cache import sha256_file
 from ..data_access.interface import DataSource, DiscoveryQuery, RetrievalRequest, SkyRegion
 from ..engine import linking as linking_mod
 from ..engine import investigation as investigation_mod
@@ -53,7 +54,7 @@ from ..ingest.spherex import read_spherex_mef
 from .interfaces import ComputationStatus
 from .results import INVESTIGATION_SCHEMA, canonical_hash, plain, scientific_core
 
-PIPELINE_VERSION = "1.0.1"
+PIPELINE_VERSION = "1.1.0"
 STAGES = ("discovery", "selection", "retrieval", "calibration", "ingestion", "detection", "epochs", "association",
           "photometry", "source_analysis", "transients_and_linking", "context", "validation", "reasoning", "investigation", "outputs")
 GLOBAL_UNAVAILABLE = [
@@ -267,6 +268,7 @@ class InvestigationPipeline:
         rec = self._start("calibration")
         epsf: dict[int, Path] = {}
         calibrations = []
+        calibration_inputs = []
         detectors = sorted({int(o.metadata["detector"].value) for o, _ in retrieved.values()
                             if "detector" in o.metadata and o.metadata["detector"].is_available})
         spectral_cal: dict[int, Path] = {}
@@ -280,6 +282,7 @@ class InvestigationPipeline:
                         path, product = self.source.retrieve_calibration(kind, det)
                         store[det] = path
                         calibrations.append(product)
+                        calibration_inputs.append((product.product_id, product.checksum or sha256_file(path)))
                     except HeimdallError as exc:
                         res["warnings"].append(f"{kind} calibration for detector {det} unavailable ({exc.code}); fallback used")
             image_releases = {str(o.metadata["release"].value) for o, _ in retrieved.values() if "release" in o.metadata}
@@ -355,7 +358,7 @@ class InvestigationPipeline:
             analyses[obs_id], runs[obs_id] = an, run
             obs_entries[obs_id]["detection"] = {k: getattr(run, k) for k in (
                 "status", "reasons", "threshold_sigma", "n_peaks", "background", "noise", "nominal_false_positives",
-                "nominal_note", "psf", "method_id", "method_version")}
+                "nominal_note", "psf", "method_id", "method_version", "searchable_pixels")}
             obs_entries[obs_id]["detection"]["n_accepted"] = len(run.accepted)
             obs_entries[obs_id]["detection"]["n_rejected"] = len(run.rejected)
         all_dets = [d for r in runs.values() for d in r.accepted]
@@ -619,6 +622,13 @@ class InvestigationPipeline:
         release_label = releases[0] if len(releases) == 1 else "MIXED"
         scope = {"origin": origin_class, "release": release_label, "config_hash": cfg.hash,
                  "n_images": len(analyses), "obs_ids": sorted(analyses), "region": [region.ra_deg, region.dec_deg, region.radius_deg]}
+        inputs = []
+        for obs_id in scope["obs_ids"]:
+            product = retrieved[obs_id][1].products[0]
+            checksum = product.product.checksum or sha256_file(product.location)
+            inputs.append((obs_id, checksum, images[obs_id].window, images[obs_id].meta.release))
+        scope["field_id"] = canonical_hash([validation.VALIDATION_VERSION, PIPELINE_VERSION, scope["region"], inputs,
+                                            sorted(calibration_inputs), sorted(quasi_stationary) if quasi_stationary is not None else None])
         if req.run_validation and analyses:
             vruns = []
             for name, fn in (("self_checks", lambda: validation.self_check_run(scope)),
@@ -688,8 +698,8 @@ class InvestigationPipeline:
         n_var_tests = n_motion_tests = 0
         f_scale, f_se = photo_model["scale"], photo_model["scale_se"]
 
-        def validity(key):
-            return self.registry.validity_for(key, origin_class, release_label, cfg.hash)
+        validity_by_kind = {key: self.registry.validity_for(key, origin_class, release_label, cfg.hash, field_id=scope["field_id"])
+                            for key in validation.CELL_KINDS}
 
         for c in clusters:
             ctx = source_ctx[c.source_id]
@@ -718,7 +728,7 @@ class InvestigationPipeline:
                         flux_error_scale=f_scale, flux_error_scale_se=f_se,
                         calibrated_significance=bonferroni(chi2_significance(best.chi2 / f_scale ** 2, best.dof), len(done))
                         if f_scale and f_scale > 1.0 else None)
-                    assessments.append(reasoning.assess(ev, validity("VARIABILITY"), cfg,
+                    assessments.append(reasoning.assess(ev, validity_by_kind["VARIABILITY"], cfg,
                                                         planetx.not_applicable(c.source_id, cfg, "variability alone carries no motion evidence"),
                                                         {"series": best.series_id}))
             mt = ctx["motion"]
@@ -728,7 +738,7 @@ class InvestigationPipeline:
                 astro = [d for d in ctx["dets"] if d.astrometry_usable]
                 doubled = motion_test([d.ra for d in astro], [d.dec for d in astro],
                                       [d.cov() + 4 * floor2 * np.eye(2) for d in astro], [d.mjd for d in astro])
-                cell = validity("MOTION")
+                cell = validity_by_kind["MOTION"]
                 ev = reasoning.Evidence(
                     subject_id=c.source_id, subject_kind="SOURCE", kind=CandidateKind.MOTION, category="MOTION_CANDIDATE",
                     statistic_name="stationarity chi-square (fixed-position model)",
@@ -762,13 +772,13 @@ class InvestigationPipeline:
                 known_object=known_for(ctx["dets"]), catalogue=catalogue_for(sid), flux_error_scale=f_scale, flux_error_scale_se=f_se,
                 calibrated_significance=chi2_significance(t.significance.statistic / f_scale ** 2, 1)
                 if f_scale and f_scale > 1.0 and t.significance is not None else None)
-            assessments.append(reasoning.assess(ev, validity("TRANSIENT"), cfg,
+            assessments.append(reasoning.assess(ev, validity_by_kind["TRANSIENT"], cfg,
                                                 planetx.not_applicable(sid, cfg, "a single-epoch flux excess carries no parallax evidence"),
                                                 {"probe": t.probe_det_id or sid, "reference": f"{sid}:references"}))
         for t in link.tracks:
             dets = [det_by_id[d] for d in t.det_ids]
             n_ep = len(set(t.epoch_indices))
-            cell = validity("TRACK")
+            cell = validity_by_kind["TRACK"]
             ra = float(np.mean([d.ra for d in dets]))
             dec = float(np.mean([d.dec for d in dets]))
             spread = np.cov(np.array([[d.ra * math.cos(math.radians(dec)), d.dec] for d in dets]).T) * 3600.0 ** 2 if len(dets) > 1 else np.eye(2)

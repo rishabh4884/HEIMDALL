@@ -325,10 +325,10 @@ class ValidationRegistryTests(unittest.TestCase):
 
     def test_scope_separation_synthetic_never_validates_real(self):
         reg = validation.ValidationRegistry(None)
-        scope = {"origin": "SYNTHETIC", "release": "SYNTHETIC", "config_hash": CFG.hash}
+        scope = {"origin": "SYNTHETIC", "release": "SYNTHETIC", "config_hash": CFG.hash, "field_id": "field-a"}
         reg.add(validation._run("null_variability_constant_sources", "SYNTHETIC_INJECTION", "VARIABILITY_SIGNIFICANCE", scope, 300,
                                 {}, {}, "VALIDATED_FOR_CONFIG", [], "e", "n"))
-        self.assertEqual(reg.validity_for("VARIABILITY", "SYNTHETIC", "SYNTHETIC", CFG.hash).state, ValidityState.VALIDATED_FOR_CONFIG)
+        self.assertEqual(reg.validity_for("VARIABILITY", "SYNTHETIC", "SYNTHETIC", CFG.hash, field_id="field-a").state, ValidityState.VALIDATED_FOR_CONFIG)
         real = reg.validity_for("VARIABILITY", "REAL", "spherex_qr2", CFG.hash)
         self.assertEqual(real.state, ValidityState.UNVALIDATED)
         self.assertEqual(real.reasons, (ValidityReason.NO_CONTROL_RUN,))
@@ -338,12 +338,36 @@ class ValidationRegistryTests(unittest.TestCase):
 
     def test_miscalibrated_cell_and_transient_combination(self):
         reg = validation.ValidationRegistry(None)
-        scope = {"origin": "REAL", "release": "r", "config_hash": "h"}
+        scope = {"origin": "REAL", "release": "r", "config_hash": "h", "field_id": "field-a"}
         reg.add(validation._run("p", "REAL_DATA_EMPIRICAL", "VARIABILITY_SIGNIFICANCE", scope, 300, {}, {}, "VALIDATED_FOR_CONFIG",
                                 [], "e", "n"))
         reg.add(validation._run("q", "REAL_DATA_EMPIRICAL", "DETECTION_FALSE_POSITIVE", scope, 30, {}, {}, "MISCALIBRATED",
                                 ["CRITERIA_FAILED"], "e", "n"))
-        self.assertEqual(reg.validity_for("TRANSIENT", "REAL", "r", "h").state, ValidityState.MISCALIBRATED)
+        self.assertEqual(reg.validity_for("TRANSIENT", "REAL", "r", "h", field_id="field-a").state, ValidityState.MISCALIBRATED)
+
+    def test_later_unrelated_and_legacy_controls_cannot_supply_candidate_validity(self):
+        reg = validation.ValidationRegistry(None)
+        scope = {"origin": "REAL", "release": "r", "config_hash": "h"}
+        for field, kind, verdict in [(None, "MOTION_SIGNIFICANCE", "VALIDATED_FOR_CONFIG"),
+                                     ("A", "VARIABILITY_SIGNIFICANCE", "VALIDATED_FOR_CONFIG"),
+                                     ("B", "VARIABILITY_SIGNIFICANCE", "MISCALIBRATED"),
+                                     ("B", "DETECTION_FALSE_POSITIVE", "VALIDATED_FOR_CONFIG")]:
+            reg.add(validation._run("control", "REAL_DATA_EMPIRICAL", kind, dict(scope, field_id=field), 102, {}, {}, verdict, [], "", ""))
+        self.assertEqual(reg.validity_for("VARIABILITY", "REAL", "r", "h", field_id="A").state, ValidityState.VALIDATED_FOR_CONFIG)
+        for kind, field in [("MOTION", "A"), ("VARIABILITY", None), ("TRANSIENT", "A"), ("VARIABILITY", "C")]:
+            self.assertEqual(reg.validity_for(kind, "REAL", "r", "h", field_id=field).reasons, (ValidityReason.OUT_OF_SCOPE,))
+
+    def test_crossing_requires_measured_bins_on_both_sides(self):
+        def trial(snr, k, n):
+            return {"snr": snr, "injected": n, "completeness": k / n if n else None,
+                    "interval_95": validation.wilson_interval(k, n) if n else [None, None]}
+        sparse = [trial(3, 0, 1), trial(4, 1, 1), trial(6, 0, 0)]
+        self.assertIsNone(validation._recovery_threshold(sparse, .9)["snr"])
+        dense = [trial(4, 60, 100), trial(5, 85, 100), trial(8, 99, 100)]
+        crossing = validation._recovery_threshold(dense, .9)
+        self.assertEqual(crossing["snr_bracket"], [4, 8])
+        self.assertAlmostEqual(crossing["snr"], 5 + 3 * (.9 - .85) / (.99 - .85))
+        self.assertIsNone(validation._recovery_threshold(dense + [trial(10, 20, 100)], .9)["snr"])
 
     def test_independent_self_checks_pass(self):
         checks = validation.self_checks()

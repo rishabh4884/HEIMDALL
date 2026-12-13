@@ -229,7 +229,7 @@ class ValidatorIntegrationTests(unittest.TestCase):
         self.assertTrue(body["positions"] and body["inside_obs"] and "epochs_covered" in body)  # truth preserved
         self.assertEqual(m["attribution_results"][0]["bodies"][0]["outcome"], "no_track")
         self.assertEqual(m["legacy_validation_1_2"]["n_recovered"], 0)
-        self.assertIn("validation-1.3.0", json.dumps(m["software"]))
+        self.assertEqual(m["software"]["validation_version"], validation.VALIDATION_VERSION)
         json.dumps(m)  # serialisable
 
 
