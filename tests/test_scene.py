@@ -109,6 +109,8 @@ class ImageTests(unittest.TestCase):
         json.dumps(out, allow_nan=False)
         self.assertEqual(len(out["perturbations"]), 5)
         self.assertEqual(len(out["off_position"]["positions"]), 24)
+        self.assertEqual(len(out["sky_controls"]["positions"]), 24)
+        self.assertTrue(any(p.get("sigma_ujy", 0) > 0 for p in out["sky_controls"]["positions"]))
         self.assertEqual(out["off_position"]["step_px"], cfg.detection.psf_stamp_px)
         self.assertFalse(any(not (x["ix"] or x["iy"]) for x in out["off_position"]["positions"]))
         self.assertEqual(out["stamp"]["left"], 42)

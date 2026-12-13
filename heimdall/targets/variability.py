@@ -28,11 +28,12 @@ from ..engine.spectral import assemble_spectrum, compare_point_sets
 from ..engine.temporal import ComparableSeries, SeriesPoint, VariabilityResult, build_epochs, build_series
 from .control_series import (DETECT_SIGMA, MIN_SNR, RANK_LIMIT, compare_field, finite, rank_reference)
 from .flux_checks import hold_reasons, image_checks
+from .repeat_flux import signed_repeats
 
 MIN_EPOCHS_FOR_TREND = 3
 MIN_EPOCHS_FOR_PERIOD = 6  # and a baseline of at least two cycles of any candidate period
 CONTAMINATION_RATIO_LIMIT = 0.1
-METHOD_VERSION = "1.5.0-provisional"
+METHOD_VERSION = "1.6.0-provisional"
 
 
 def _point(m: dict, epoch_of: dict[str, int], duplicate=False) -> tuple[SeriesPoint, dict | None]:
@@ -253,6 +254,7 @@ def analyse_variability(measurements: list[dict], cfg: EngineConfig, *, extra_ca
             "thresholds": {"detect_sigma": DETECT_SIGMA, "reference_rank_limit": RANK_LIMIT, "min_snr": MIN_SNR},
             "n_images": len(measurements), "n_measured": len(meas), "n_points_usable": sum(p.usable for p in pts), "n_upper_limits": len(limits),
             "n_epochs": len(epochs), "epochs": [{"index": e.index, "mjd_start": e.mjd_start, "mjd_end": e.mjd_end, "n": e.n_observations} for e in epochs],
+            "signed_repeats": signed_repeats(pts, meas, cfg.temporal, target_gaia_id),
             "image_checks": checks, "baseline_days": baseline, "series": series_out, "upper_limits": limits, "epoch_comparisons": comps, "spectrum": {
                 "coverage": spectrum.coverage, "band_means": spectrum.band_means, "slope": spectrum.slope, "notes": spectrum.notes},
             "control_reference": {"scope": "VERDICT_SERIES_ONLY", "error_model": reference.get("error_model", {}),

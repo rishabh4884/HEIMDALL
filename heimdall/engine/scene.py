@@ -14,8 +14,9 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from .detection import MJY_TO_UJY, _amp_sigma, _cut, fit_psf
+from .sky_controls import sky_controls
 
-METHOD = "local_scene/1"
+METHOD = "local_scene/2"
 MAX_NEIGHBOURS = 8
 MAX_CONDITION = 1e5
 MAX_CORRELATION = 0.95
@@ -383,6 +384,7 @@ def scene_check(analysis, forced, neighbours, config, *, saturated=False, satura
         "status": "REVIEW" if flagged else "MEASURED",
         "flags": flagged,
         "off_position": grid,
+        "sky_controls": sky_controls(analysis,forced,config,saturation_flags),
         "psf": img.psf.describe(),
         "perturbations": probes,
         "neighbour_fit": shifted,

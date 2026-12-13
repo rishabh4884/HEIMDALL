@@ -1,5 +1,7 @@
 # Scientific methods
 
+For the signed analysis of faint readings across epochs, see [Repeated bands and the surrounding sky](REPEATED_BANDS.md).
+
 Each section starts with a plain-language explanation, then gives the exact
 method, its assumptions and when it cannot run. Every numeric threshold is a
 **provisional engineering default** recorded in the versioned configuration
