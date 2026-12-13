@@ -7,6 +7,7 @@ import { controlLink, fieldControlView } from "./field-controls.js";
 import { seriesEvidence } from "./variability-view.js";
 import { motionView } from "./motion-view.js";
 import { localFitView, predictionDetails } from "./fit-review.js";
+import { sceneIndex } from "./scene-view.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -81,6 +82,7 @@ export function answerPage(state) {
       ${list(reading?.available).length ? stack(reading.available.map(item => action(item.title,"chart",item.chart,item.detail))) : ""}</section>
     ${recheckView(doc, state.versions, true)}
     ${nextChecks(state)}
+    ${sceneIndex(doc)}
     ${doc.target?.category === "VARIABLE_STAR" ? "" : motionView(doc)}
     ${statusChips(doc, head)}
     ${state.panelErrors.claims ? empty(`Claims unavailable: ${state.panelErrors.claims}`, true) : ""}

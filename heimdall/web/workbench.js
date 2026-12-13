@@ -4,6 +4,8 @@ import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
 import { renderChart } from "./charts.js";
 import { measurementWindow } from "./measurement-window.js";
+import { bindPixels } from "./scene-view.js";
+import { sceneWindow } from "./scene-window.js";
 import { createSurveyTool } from "./survey-tool.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, investigationTarget, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
@@ -53,6 +55,19 @@ const measurements = measurementWindow({
 
 const surveys = createSurveyTool({ client, state, sky, openPanel, fieldCenter, download, stopPlayback,
   openField: (ra, dec) => openRecord("field", null, { field: { ra, dec, radius: .05 } }) });
+
+const scenes = sceneWindow({ state, matches, onOpen: () => openPanel("none"), select(id) {
+  const m = list(state.doc?.measurements).find(row => row.obs_id === id && matches(row));
+  if (!m?.local_scene?.stamp) return;
+  stopPlayback();
+  clearFinding();
+  state.frame = epochs().find(e => e.observations.some(o => o.obs_id === id))?.id || null;
+  setPlane(exposurePlane(m.wavelength_um, m.detector, state.wavelengths), {silent:true});
+  state.selection = {kind:"observation",id};
+  openTrace("observation",id,{push:true});
+  followEpochInTwin();
+  renderVisuals();
+} });
 
 function changeChart(kind, series = "") {
   state.series = kind === "flux" && list(state.doc?.analyses?.variability?.series).some(s => s.series_id === series) ? series : "";
@@ -611,6 +626,7 @@ function openTrace(kind, id, { push = false, request = null, data = null } = {})
   if (push) syncUrl(true);
   renderInspector();
   $("record").scrollTop = 0;
+  $("inspector").scrollTop = 0;
   if (request) {
     request().then((data) => { item.data = data; }, (e) => { item.data = { error: describe(e).message }; })
       .finally(() => { if (state.trace[state.traceIndex] === item) renderInspector(); });
@@ -1339,6 +1355,7 @@ function renderVisuals() {
   $("chart-table").setAttribute("aria-pressed", state.tableView);
   renderChart($("chart"), $("chart-subtitle"), state, (r) => matches(r));
   measurements.refresh();
+  scenes.refresh();
   surveys.sync();
   const key = `${state.gen}|${state.doc?.investigation_id || state.doc?.run_id || ""}`;
   if (key !== twinKey && !state.loading) { twinKey = key; twin.setContext(twinContext()); }
@@ -1790,6 +1807,7 @@ async function showPreview(sha) {
 }
 
 function bind() {
+  bindPixels($("record"), () => state.doc, scenes.open);
   bindDive();
   document.addEventListener("click", (e) => {
     const ov = e.target.closest("[data-overlap]");

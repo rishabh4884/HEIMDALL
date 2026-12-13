@@ -392,6 +392,7 @@ def scene_check(analysis, forced, neighbours, config, *, saturated=False, satura
         "snr": flux / sigma,
         "change_in_error_units": change,
         "plane_only_flux_ujy": float(target_only["values"][0] * factor),
+        "plane_only_sigma_ujy": float(target_only["sigma"][0] * factor),
         "plane_only_chi2_red": target_only["chi2_red"],
         "chi2_red": result["chi2_red"],
         "dof": result["dof"],

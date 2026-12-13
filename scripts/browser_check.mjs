@@ -13,6 +13,7 @@ const BASE = arg("--base", "http://127.0.0.1:8777");
 const OUT = arg("--out", mkdtempSync(join(tmpdir(), "heimdall-browser-")));
 const CHROME = arg("--chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 const WRITES = process.argv.includes("--writes"); // write-path checks (review notes); use only against a throwaway state
+const SCENE = arg("--scene-version", ""); // a pinned investigation with several fitted local images
 // --job-flow: the full durable-job journey through the UI (submit -> queued without worker -> reload/reconnect -> worker started
 // by this script with the inherited HEIMDALL_* environment -> completion -> result displayed -> a second job cancelled).
 // Only for a disposable state: it queues real jobs and starts a worker for whatever state the environment names.
@@ -554,6 +555,41 @@ try {
     await waitFor(`document.querySelector("[data-series-picker]")?.value === ${JSON.stringify(band)}`);
     await shot("passband-probe");
     return band;
+  });
+  if (SCENE) await check("local image fits share a native pixel probe and a live companion", async () => {
+    await go("/?version="+encodeURIComponent(SCENE));
+    await waitFor('document.querySelector("#qa-title")');
+    await click('button[data-panel="investigations"]');
+    await waitFor('[...document.querySelectorAll("#record button")].some(b=> b.textContent.includes("Inspect pixels"))');
+    await evaluate('const b=[...document.querySelectorAll("#record button")].find(b=>b.textContent.includes("Inspect pixels")); b.click()');
+    await waitFor('document.querySelector("[data-scene]")?.checkVisibility()');
+    await evaluate('document.querySelector("[data-scene]").scrollIntoView({block:"start"})');
+    await sleep(220);
+    await shot("scene-pixels");
+    const svg = '.native-pixels svg';
+    assert(await evaluate('return document.querySelectorAll(".native-pixels svg").length===3'),"no triptych");
+    await click('.pixel-tools button:nth-child(2)');
+    const before = await text(".scene-inspector output");
+    await evaluate(`const s=document.querySelector("${svg}"), n=s.viewBox.baseVal.width;
+      const key=Number(s.closest("[data-scene]").dataset.pixel)%n===n-1?"ArrowLeft":"ArrowRight";
+      s.focus();s.dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true}));`);
+    assert((await text(".scene-inspector output"))!==before,"keyboard did not update the actual pixel");
+    assert(await evaluate('return new Set([...document.querySelectorAll(".probe-cross")].map(p=>p.getAttribute("transform"))).size===1'),"probes do not agree");
+    await evaluate(`const op=window.open; window.open=()=>null; document.querySelector("[data-scene-open]").click(); window.open=op;`);
+    assert((await text("[data-popup-message]")).includes("blocked"),"blocked window loses the tools");
+    await evaluate(`const op=window.open.bind(window); window.open=(...args)=>(window.testScene=op(...args));
+      document.querySelector("[data-scene-open]").click();window.open=op;`,true);
+    await waitFor('window.testScene?.document.querySelector("[data-stamp]")');
+    const id=await evaluate(`const doc=window.testScene.document; const options=doc.querySelector("select");
+      options.selectedIndex = (options.selectedIndex+1)%options.options.length;
+      options.dispatchEvent(new Event("change",{bubbles:true})); return options.value;`);
+    await waitFor(`new URLSearchParams(location.search).get("sel")==="observation:"+${JSON.stringify(id)}`);
+    assert(await evaluate(`return window.testScene.document.querySelector("[data-scene]").dataset.scene === ${JSON.stringify(id)}`),"child retained an old observation");
+    await click('button[data-panel="objects"]');
+    await click('.library-item[data-id="NASA-01"]');
+    await waitFor('window.testScene.document.querySelector(".record-kind")?.textContent.includes("tinv:NASA-01")');
+    assert(await evaluate('return !window.testScene.document.querySelector("[data-stamp]")'),"old pixels survived target change");
+    await evaluate("window.testScene.close()");
   });
   await check("native measurements window follows the sky and returns an exact observation selection", async () => {
     await go("/?target=NASA-02");

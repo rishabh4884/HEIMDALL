@@ -41,3 +41,9 @@ Run `PYTHONPATH=. python3 scripts/validate_scene.py --trials 1000 --seed 509753`
 | Correlated noise | 10.40 / 2.64 | 17 | 22 | — |
 
 The shape and position fits fail in different ways. Low reduced χ² alone missed large width-induced errors. Under correlated noise the standard deviation of the local flux error in formal σ was 1.27. The controls cannot certify a measurement. Independent calibration across survey images is still needed.
+
+## Workbench
+
+Open **Investigation → Image checks**. Select an exposure to compare **Observed**, **Local model** and **Residual**. The first two panels share a signed asinh stretch. The third shows the pixel residual divided by its supplied standard deviation and clips the colour at ±5. Purple means negative, pale blue means positive and crossed pixels were excluded. The dashed circle marks the requested position. Point, tap or use arrow keys on an image to move the shared crosshair. The readout retains the numeric value even outside the colour range. **Most influential pixel** selects the pixel with the largest estimated impact when removed.
+
+**Open linked window** keeps all three panels beside the sky. Selecting another exposure there sets the main time and spectral plane. The window follows selection, filters, playback and target changes. If the browser blocks the window the same tools remain docked. Observations without a saved fit show the reason when available. Older saved records remain unchanged.
