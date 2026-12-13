@@ -139,9 +139,11 @@ export function surveyView(s) {
   const querying = d?.status === "COLLECTING";
   const canCollect = d && !querying && !ready && d.status !== "BUSY";
   const context = `<div class="history-actions">${button("centre", "Use map centre")}${s.override ? button("return", "Return to selection") : ""}
-    ${w?.matches?.length || m?.matches?.length || w?.other_positions?.length ? button("fit", "Frame positions") : ""}
-    ${d?.created_at ? button("export", "Export record ↓") : ""}</div>`;
-  const body = `<h3>${h(s.name)}</h3>${context}`;
+    ${w?.matches?.length || m?.matches?.length || w?.other_positions?.length ? button("fit", "Frame infrared positions") : ""}
+    ${d?.created_at ? button("export", "Infrared record ↓") : ""}</div>`;
+  const body = `<h3>${h(s.name)}</h3>${context}${s.query ? `<section class="gaia-tool">
+    <button type="button" data-optical="toggle" aria-expanded="false"><strong>Gaia DR3 · Optical</strong><small></small></button>
+    <div data-optical-content hidden></div></section>` : ""}`;
   if (s.disabled) return (s.disabledCentre ? `<h3>${h(s.name)}</h3>` : body) + para(s.disabled);
   if (s.error) return body + empty(s.error, true) + button("reload", "Reload local status");
   if (!d) return body + empty("Reading local history…");

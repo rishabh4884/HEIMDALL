@@ -2,6 +2,12 @@
 
 HEIMDALL can investigate variable sources in an arbitrary field, including where SPHEREx or NEOWISE has no usable brightness series. The time series belongs to one Gaia DR3 source. Its interpretation never changes the status of a saved SPHEREx result.
 
+## Sky controls
+
+Open **Survey history** and expand **Gaia DR3 · Optical**. The summary reads local records only. Use **Search 3′ field** to request a new listing. Choose **Wider field · 12′** to review the wider local status before collecting. **Frame Gaia sources** shows the listed positions as G1, G2 and so on at J2016.0. Select a marker or an ID, then **Collect Gaia transits** to request its brightness history. **Open linked window** keeps the chart on a second display. Selecting another investigation replaces the window’s subject.
+
+Pick G, BP or RP to see retained counts, the light curve and, when sampling allows, a phase fold. Selecting a visit links the two plots. Use the slider or arrow keys to step between visits. The shaded interval shows the largest phase gap in the preferred fold. Try alternate periods with **Fold at**. The vertical line moves on the periodogram, while the diagnostic tests continue to refer to the original peak. **All transits** shows each accepted or excluded exposure. **Export Gaia series** includes the actual transit identifiers and the full analysis. **Field record** exports the ESA listing separately.
+
 ## Access and association
 
 1. Run `python3 -m heimdall optical-history --target NASA-05` for a saved investigation or `python3 -m heimdall optical-history --ra 150.1 --dec 2.2` for any fixed ICRS position. The default radius is 3 arcmin. Increase it to 12 with `--radius 12` if needed.

@@ -479,6 +479,46 @@ try {
     assert(posts.length === before, "browsing must never start a survey job");
     return "source switch, exposure, chart and pop-out linked";
   });
+  await check("Gaia optical visits, folds, other sources and wider-field searches stay linked", async () => {
+    const before = posts.length;
+    await go("/?target=NASA-05");
+    await click("button[data-panel=surveys]");
+    await waitFor('document.querySelector("[data-optical=toggle] small")?.textContent');
+    await click("[data-optical=toggle]");
+    await waitFor('document.querySelector("[data-optical=search],[data-optical=source],.gaia-outcome,[data-optical=collect]") || document.querySelector("[data-optical-content]")?.textContent.includes("no Gaia")');
+    if (!(await evaluate('return !!document.querySelector("[data-optical=period]")'))) {
+      assert(posts.length === before, "loading the optical tool must not query external records");
+      return "optical status offered without a local period search";
+    }
+    await click("[data-optical=fit]");
+    await waitFor('!document.querySelector("[data-gaia-key]").hidden');
+    assert(await evaluate('return document.querySelectorAll(".optical-plots svg").length === 2'), "missing time or phase view");
+    await evaluate('document.querySelectorAll(".gaia-visit")[2].dispatchEvent(new MouseEvent("click", {bubbles:true}))');
+    assert(await evaluate('return document.querySelectorAll(".gaia-visit[aria-pressed=true]").length === 2'), "visits did not link");
+    await click('[data-optical=period][data-value="1"]');
+    assert((await text("[data-optical-current]")).includes("Visit 3 /"), "fold reset the current visit");
+    await click('[data-optical=period][data-value="0"]');
+    await shot("gaia-optical");
+    await click('[data-optical=band][data-value="G"]');
+    await evaluate(`const op = window.open.bind(window);
+      window.open = (...args) => (window.gaiaWindow = op(...args));
+      document.querySelector("#survey-popout").click(); window.open = op;`, true);
+    await waitFor('gaiaWindow?.document.querySelector(".gaia-outcome")');
+    await click('button[data-panel="objects"]');
+    await click('.library-item[data-id="NASA-01"]');
+    await waitFor('gaiaWindow.document.title.includes("Barnard") && gaiaWindow.document.querySelector("[data-optical=radius]")');
+    assert(await evaluate('return !gaiaWindow.document.body.textContent.includes("R Draconis")'), "stale target in companion");
+    await evaluate('gaiaWindow.document.querySelector("[data-optical=radius]").click()');
+    await waitFor('gaiaWindow.document.querySelector("[data-optical=source],[data-optical=search]")');
+    if (await evaluate('return !!gaiaWindow.document.querySelector("[data-optical=source]")')) {
+      await evaluate('gaiaWindow.document.querySelector("[data-optical=source]").click()');
+      await waitFor('gaiaWindow.document.querySelector(".gaia-source")');
+      assert(await evaluate('return gaiaWindow.document.querySelector(".gaia-source").textContent.includes("Separate source")'), "neighbour assigned to target");
+    }
+    await evaluate('gaiaWindow.close()');
+    assert(posts.length === before, "browsing a saved optical series issued a POST");
+    return "linked phase, visits, field and companion";
+  });
   await check("native measurements window follows the sky and returns an exact observation selection", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector("#qa-title")`);

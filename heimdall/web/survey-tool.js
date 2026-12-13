@@ -1,4 +1,5 @@
 import { describe } from "./api.js";
+import { opticalTool } from "./optical-tool.js";
 import { finite, h, number, para } from "./records.js";
 import { drawSurvey, frameSurvey, surveyMarkerLabel, surveyMarkers } from "./survey-map.js";
 import { frameSummary, surveyView, visitDetail } from "./survey-view.js";
@@ -23,18 +24,37 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
   const visible = () => side || linked();
   const roots = () => [...(side ? [body] : []), ...(linked() ? [popup.root] : [])];
   const visits = () => subject.data?.catalogues?.neowise?.visits || [];
-  const fit = () => frameSurvey(sky, markers.map(m => (m === active && chosen) || m.row), side ? panel.offsetWidth + 16 : 0);
-  sky.historyLayer = (map, g) => { if (visible() && markers.length) drawSurvey(map, g, markers, active, chosen); };
+  const fit = () => {
+    focusGaia(false);
+    frameSurvey(sky, markers.map(m => (m === active && chosen) || m.row), side ? panel.offsetWidth + 16 : 0);
+  };
+  let gaiaFocused = false;
+  function focusGaia(on) {
+    if (on) pause();
+    gaiaFocused = on;
+    const label = key.querySelector("[data-gaia-key]");
+    if (label) label.hidden = !on;
+    key.hidden = !on && !markers.length;
+    sky.requestDraw();
+  }
+  const optical = opticalTool({ client, sky, visible, roots, panelWidth: () => side ? panel.offsetWidth + 16 : 0, openField, download, pause, focusGaia });
+  sky.historyLayer = (map, g) => {
+    if (!visible()) return;
+    if (markers.length) drawSurvey(map, g, markers, gaiaFocused ? null : active, chosen);
+    if (gaiaFocused) optical.draw(map, g);
+  };
 
   function render() {
     key.hidden = markers.length === 0;
     key.innerHTML = [markers.some(m => m.kind === "visit") ? "<span>● NEOWISE · ○ excluded</span>" : "",
       markers.some(m => m.kind === "mass") ? "<span>◆ 2MASS</span>" : "",
-      markers.some(m => m.kind === "nearby") ? "<span>□ Other positions</span>" : ""].join("");
+      markers.some(m => m.kind === "nearby") ? "<span>□ Other positions</span>" : "",
+      '<span data-gaia-key hidden>G · Gaia J2016.0</span>'].join("");
     for (const root of roots()) {
       root.innerHTML = surveyView(subject);
       if (!subject.error) updateVisit(root);
     }
+    optical.render();
     if (linked()) popup.win.document.title = `${subject.name} · Survey history · HEIMDALL`;
     sky.requestDraw();
   }
@@ -67,7 +87,7 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
       }
       for (const el of detail.querySelectorAll(".frame-id")) el.setAttribute("aria-pressed", String(visitActive && el.dataset.index === chosen?.id));
     }
-    for (const el of root.querySelectorAll(".position-choice")) el.setAttribute("aria-pressed", String(active?.id === "nearby:" + el.dataset.index));
+    for (const el of root.querySelectorAll('[data-history="nearby"]')) el.setAttribute("aria-pressed", String(active?.id === "nearby:" + el.dataset.index));
     const actions = root.querySelector("[data-position-action]");
     if (actions) actions.hidden = active?.kind !== "nearby";
     const info = root.querySelector("[data-marker-info]");
@@ -89,6 +109,8 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
   }
   function pick(id, frame, playing = false) {
     if (!playing) pause();
+    if (id.startsWith("gaia:")) return optical.choose(id.slice(5));
+    if (gaiaFocused) focusGaia(false);
     const mark = markers.find(m => m.id === id);
     if (!mark || !visible()) return;
     if (mark.kind === "visit") index = Number(id.split(":")[1]);
@@ -110,6 +132,8 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
   }
 
   function reset() {
+    optical.reset();
+    gaiaFocused = false;
     ++revision;
     clearTimeout(poll);
     pause();
@@ -161,6 +185,7 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
     if (!force && subject.loading === !!state.loading) return;
     reset();
     subject = { ...surveySubject(state, override, fieldCenter() || sky.view), offline: state.health?.offline, loading: !!state.loading };
+    optical.sync(subject);
     for (const el of roots()) el.parentElement.scrollTop = 0;
     if (linked()) popup.win.document.body.scrollTop = 0;
     render();
@@ -198,6 +223,7 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
     }
   }
   function bind(root) {
+    optical.bind(root);
     root.addEventListener("click", e => {
       const el = e.target.closest("[data-history]");
       if (el) action(el);

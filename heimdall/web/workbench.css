@@ -615,3 +615,51 @@ body.survey-window { overflow: auto; }
 @media (min-width: 975px) { [data-panel=surveys] .survey-legend { left: calc(50% - 220px); } }
 @media (max-width: 974px) { [data-panel=surveys] .survey-legend { display: none; } }
 @media (max-width: 460px) { .survey-legend { font-size: .68rem; gap: 7px; } }
+
+.gaia-tool { margin: 7px 0 10px; container-type: inline-size; }
+[data-optical=toggle] { width: 100%; display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 10px;
+  color: var(--ink); text-align: left; background: var(--accent-tint); border-radius: 5px; }
+[data-optical=toggle]::before { content: ""; width: 7px; height: 7px; transform: rotate(-45deg); border-right: 1.5px solid var(--accent); border-bottom: 1.5px solid var(--accent); }
+[data-optical=toggle][aria-expanded=true]::before { transform: rotate(45deg); }
+[data-optical=toggle] small { color: #c9b9ff; font-size: .82rem; margin-left: auto; }
+[data-optical=toggle]:hover { background: #292a40; }
+[data-optical-content] { border-bottom: 1px solid var(--rule); padding-bottom: 8px; margin-bottom: 12px; }
+[data-optical-content] .history-actions { margin-block: 3px; }
+[data-optical-content] :is(.gaia-source,.gaia-outcome,[data-optical-current]) { display: flex; gap: 3px 12px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
+[data-optical-content] .gaia-source { margin-top: 7px; }
+.gaia-source strong { color: #e1bdff; }
+.gaia-outcome strong { font-size: .96rem; }
+.gaia-outcome .compact { margin: 0 0 7px; }
+.gaia-source span, .gaia-outcome span, [data-optical-current] span { color: var(--muted); font-size: .81rem; }
+.band-selection, .period-controls { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin: 9px 0; }
+.band-selection .quiet { flex: 1; }
+.band-selection small { font-size: .74rem; margin-left: 6px; }
+:is(.band-selection,.period-controls) .quiet { justify-content: center; background: var(--accent-tint); border: none; padding: 5px 9px; font-size: .83rem; min-height: 31px; }
+:is(.band-selection,.period-controls) .quiet[aria-pressed=true] { background: #3a3656; color: #f0ecff; box-shadow: inset 0 -2px var(--accent); }
+.period-controls span { font-size: .82rem; color: var(--muted); margin-right: 3px; }
+.gaia-chart { margin: 7px 0; min-width: 0; }
+.gaia-chart figcaption { display: flex; gap: 5px; align-items: baseline; flex-wrap: wrap; color: #c9b9ff; font-size: .81rem; }
+.gaia-chart figcaption span:last-child { color: var(--muted); margin-left: auto; }
+.gaia-chart .window-label { color: #91d7ff; }
+.gaia-chart .history-plot { margin: 4px 0; }
+.gaia-chart .phase-gap { fill: #9284c722; }
+.gaia-visit { cursor: pointer; }
+.gaia-visit circle { fill: #b8a7ff; }
+.gaia-visit .hit-zone { fill: transparent; }
+.gaia-visit:is([aria-pressed=true],:hover,:focus-visible) .hit-zone { fill: #a6b3ff40; stroke: #acd9ff; stroke-width: 1.3; }
+.gaia-visit[aria-pressed=true] circle:not(.hit-zone) { fill: #f5f4ff; }
+.optical-choice { padding: 6px 0 0; }
+.optical-choice input { margin: 4px 0; width: 100%; }
+.power-spectrum polyline { fill: none; stroke-width: 1.3; }
+.power-spectrum .power { stroke: #bcaaff; }
+.power-spectrum .spectral-window { stroke: #91d7ff; stroke-width: .9; opacity: .77; }
+.power-spectrum .selected-frequency { stroke: #edf0ff; stroke-width: 1; stroke-dasharray: 3 4; }
+[data-optical-content] .record-detail { overflow-wrap: anywhere; min-width: 0; }
+[data-optical-content] .table-wrap { max-height: 370px; }
+@container (min-width: 660px) {
+  .optical-plots:has(figure + figure) { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-optical=toggle]::before { transition: transform 140ms ease-out; }
+  .gaia-visit .hit-zone { transition: fill 130ms ease-out; }
+}
