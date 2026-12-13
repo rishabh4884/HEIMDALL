@@ -1,6 +1,7 @@
 # Scientific methods
 
 For the signed analysis of faint readings across epochs, see [Repeated bands and the surrounding sky](REPEATED_BANDS.md).
+For pixel registration, local wavelength checks and effective PSF cross-convolution, see [Compare two exposures](IMAGE_COMPARISON.md).
 
 Each section starts with a plain-language explanation, then gives the exact
 method, its assumptions and when it cannot run. Every numeric threshold is a

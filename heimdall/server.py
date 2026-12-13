@@ -248,7 +248,12 @@ class Api:
             except ValueError as e:
                 raise ApiError(400, "INPUT_INVALID", str(e)) from None
         if route == ("GET", "evidence") and p == ["evidence", "pair"]:
+            from .engine.pair_frames import MODES
             from .web_pair import aligned_pair
+
+            frame = query.get("frame", ["sky"])[0]
+            if frame not in MODES:
+                raise ApiError(400, "INPUT_INVALID", "Unknown comparison frame.")
             a, b = query.get("a", [""])[0], query.get("b", [""])[0]
             if not (re.fullmatch(r"[0-9a-f]{64}", a) and re.fullmatch(r"[0-9a-f]{64}", b)) or a == b:
                 raise ApiError(400, "INPUT_INVALID", "a and b must be two different 64-hex sha256 values")
@@ -261,7 +266,7 @@ class Api:
                 doc = self._read_json(self.targets_dir / m.group(1) / f"{m.group(2)}.json", f"no saved investigation {inv}")
             pair = aligned_pair(self.svc, Path(self.engine.settings.cache_dir), a, b, _ra(_num(query, "ra", -360.0, 720.0)),
                                 _num(query, "dec", -90.0, 90.0), _num(query, "size_arcsec", 20.0, 900.0, 240.0),
-                                int(_num(query, "npix", 16, 128, 96)), doc)
+                                int(_num(query, "npix", 16, 128, 96)), doc, frame)
             if pair is None:
                 raise ApiError(404, "NOT_FOUND", "Both exact, checksum-matched science products must be cached locally to align them.")
             return 200, pair

@@ -103,9 +103,8 @@ The browser checks run against real saved records:
 - **FD-7 Name resolution.** CDS Sesame is called only on an explicit choice whose label says the name leaves the machine. Results
   are cached per server process.
 - **FD-5 Transport adapter.** `GET /evidence/pair` is additive and read-only. It works only on exact checksum-verified local
-  products and never fetches anything. The comparability rule is the existing temporal tolerance
-  (`wavelength_tolerance_fraction` × bandwidth, same detector). A saved series' comparison record is attached when the
-  investigation is named.
+  products and never fetches anything. The updated [comparison method](IMAGE_COMPARISON.md) checks the
+  processing, detector and local passbands. A saved series needs an exact product match.
 
 ## Unresolved dependencies
 
