@@ -519,6 +519,42 @@ try {
     assert(posts.length === before, "browsing a saved optical series issued a POST");
     return "linked phase, visits, field and companion";
   });
+  await check("wavelength sampling, keyboard readout and isolated passband stay linked", async () => {
+    await go("/?target=NASA-02&chart=cadence");
+    await click('button[data-panel="charts"]');
+    await waitFor('document.querySelector("#chart .chart-probe")');
+    const value = await evaluate(`
+      const all = document.querySelectorAll("#chart .chart-point");
+      all[0].focus();
+      const first = document.querySelector(".chart-probe").dataset.id;
+      all[0].dispatchEvent(new KeyboardEvent("keydown", {key:"End",bubbles:true}));
+      const readout = document.querySelector(".chart-probe");
+      return [first,readout.dataset.id,document.activeElement.dataset.id,readout.textContent];`);
+    assert(value[0] !== value[1] && value[1] === value[2] && value[3].includes("µm") && value[3].includes("UTC"), "probe lost its observation or units");
+    await evaluate(`
+      const realOpen = window.open.bind(window);
+      window.open = (...args) => (window.testProbe = realOpen(...args));
+      document.querySelector("#open-measurements-window").click();
+      window.open = realOpen;
+    `, true);
+    await waitFor('window.testProbe?.document.querySelector(".chart-probe")');
+    const band = await evaluate(`
+      const doc = window.testProbe.document;
+      const kind = doc.getElementById("chart-kind");
+      kind.value = "flux"; kind.dispatchEvent(new Event("change",{bubbles:true}));
+      const picker = doc.querySelector("[data-series-picker]");
+      picker.selectedIndex = 1;
+      picker.dispatchEvent(new Event("change",{bubbles:true}));
+      return picker.value;`);
+    assert(band && await evaluate(`return document.querySelector("[data-series-picker]").value === ${JSON.stringify(band)} &&
+      document.querySelectorAll("#chart .chart-point").length === window.testProbe.document.querySelectorAll("#chart .chart-point").length`), "passband was not shared");
+    const path = await evaluate("window.testProbe.close(); return location.pathname + location.search");
+    await go(path);
+    await click('button[data-panel="charts"]');
+    await waitFor(`document.querySelector("[data-series-picker]")?.value === ${JSON.stringify(band)}`);
+    await shot("passband-probe");
+    return band;
+  });
   await check("native measurements window follows the sky and returns an exact observation selection", async () => {
     await go("/?target=NASA-02");
     await waitFor(`document.querySelector("#qa-title")`);

@@ -132,7 +132,7 @@ svg { width: 17px; height: 17px; flex: 0 0 auto; fill: none; stroke: currentColo
 .chart-header h2 svg { color: var(--accent); }
 .chart-header p { color: var(--muted); margin-top: 3px; font-size: .83rem; }
 .chart-header > div { min-width: 0; }
-.chart-header select { width: auto; flex: 0 0 min(43%, 148px); }
+.chart-header select { width: auto; min-width: 0; flex: 0 1 205px; }
 #chart { padding: 0 12px 10px; }
 .chart { display: block; width: 100%; height: 170px; overflow: visible; font: 11px var(--mono); color: var(--muted); stroke-width: 1; }
 .chart text { fill: #b5bacb; stroke: none; }
@@ -666,3 +666,25 @@ body.survey-window { overflow: auto; }
   [data-optical=toggle]::before { transition: transform 140ms ease-out; }
   .gaia-visit .hit-zone { transition: fill 130ms ease-out; }
 }
+
+/* Passband checks on the same image selection as the sky. */
+.band-choices { display: flex; gap: 12px; align-items: center; margin: 8px 0; font-size: .84rem; color: var(--muted); }
+.band-choices select { flex: 1; min-width: 0; width: 100%; font: .84rem var(--mono); }
+.series-check { margin-block: 10px; padding: 12px; background: var(--accent-tint); border-radius: 6px; }
+.series-check h4 { font: 500 .9rem var(--mono); color: var(--point); margin: 0; }
+.scatter-rank { margin: 8px 0; }
+.scatter-rank svg { display: block; width: 100%; max-width: 440px; color: var(--muted); fill: currentColor; font: 10px var(--mono); }
+.scatter-rank figcaption { color: var(--muted); font-size: .8rem; }
+.chart-point:focus-visible > :is(path,circle,rect) { stroke: var(--ink); stroke-width: 2.5px; }
+
+#chart svg.chart { height: auto; }
+#chart .probe-mark { pointer-events: none; fill: none; stroke: var(--point); }
+#chart .probe-mark path { stroke-dasharray: 3 4; opacity: .55; }
+#chart .chart-point > path { fill: none; pointer-events: stroke; }
+#chart .chart-point.limit > path { pointer-events: bounding-box; }
+.chart-probe { display: grid; align-content: center; width: 100%; min-height: 81px; text-align: left; padding: 10px 12px; gap: 3px;
+  background: var(--accent-tint); color: var(--ink); font: .9rem/1.45 var(--mono); overflow-wrap: anywhere; }
+.chart-probe span { color: var(--point); }
+.chart-probe small { color: var(--muted); font-size: .8rem; }
+.chart-probe small:last-child::after { content: " ↗"; color: var(--accent); }
+.chart-probe:hover { background: #282e42; }

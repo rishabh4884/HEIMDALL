@@ -54,7 +54,12 @@ const measurements = measurementWindow({
 const surveys = createSurveyTool({ client, state, sky, openPanel, fieldCenter, download, stopPlayback,
   openField: (ra, dec) => openRecord("field", null, { field: { ra, dec, radius: .05 } }) });
 
-function changeChart(kind) { state.chart = kind; renderVisuals(); syncUrl(false); }
+function changeChart(kind, series = "") {
+  state.series = kind === "flux" && list(state.doc?.analyses?.variability?.series).some(s => s.series_id === series) ? series : "";
+  state.chart = kind;
+  renderVisuals();
+  syncUrl(false);
+}
 function toggleTable() { state.tableView = !state.tableView; renderVisuals(); syncUrl(false); }
 
 let cameraTimer;
@@ -91,7 +96,7 @@ function updateCompass() {
 function viewState() {
   const report = state.reviewFocus?.report || (state.trace[state.traceIndex]?.kind === "exposure-review" ? state.trace[state.traceIndex].data : null);
   return { record: state.record, camera: sky.view, plane: state.plane, layers: state.layers, filters: state.filters, selection: state.selection,
-    frame: state.frame, tab: state.tab, chart: state.chart, axis: state.axis, tableView: state.tableView, compare: state.compare, twin: state.twinPair,
+    frame: state.frame, tab: state.tab, chart: state.chart, series: state.series, axis: state.axis, tableView: state.tableView, compare: state.compare, twin: state.twinPair,
     review: report && reviewKey(report), control: state.reviewFocus?.controlId, separated: state.separated };
 }
 
@@ -126,6 +131,7 @@ async function applyUrl(parsed, { initial = false, fromHistory = false, report =
     else if (parsed.camera) sky.setView(parsed.camera.ra, parsed.camera.dec, parsed.camera.span);
     if (request !== viewRequest) return false;
     if (parsed.chart) state.chart = parsed.chart;
+    state.series = list(state.doc?.analyses?.variability?.series).some(s => s.series_id === parsed.series) ? parsed.series : "";
     state.axis = parsed.axis;
     state.tableView = parsed.tableView;
     twinKey = null;
@@ -170,7 +176,7 @@ async function loadRecord(record, { camera = null, fromHistory = false, push = f
   clearFinding();
   openPanel(record && record.kind !== "constellation" ? "investigations" : "none");
   stopPlayback();
-  Object.assign(state, { record, doc: null, claims: null, patterns: null, versions: null, attempt: null, map: null, coverage: null, panelErrors: {},
+  Object.assign(state, { record, doc: null, claims: null, patterns: null, versions: null, attempt: null, map: null, coverage: null, panelErrors: {}, series: "",
     region: null, notes: null, trace: [], traceIndex: -1, frame: fromHistory ? state.frame : null, loading: Boolean(record), error: "", rowLimit: 400 });
   if (!fromHistory) { state.selection = null; state.tab = "answer"; }
   if (record?.kind === "constellation" && push) state.layers.constellations = true;
@@ -1669,6 +1675,7 @@ function runAction(el) {
     case "tab": return setTab(id);
     case "judge": close(); return openRecord("target", "NASA-02");
     case "chart": openPanel("charts"); return changeChart(id);
+    case "series": openPanel("charts"); return changeChart("flux", id);
     case "axis": state.axis = Number(id); syncUrl(false); return renderVisuals();
     case "fit-evidence": focusField(true); return $("sky").focus({ preventScroll: true });
     case "observation": case "candidate": case "source": case "detection": close(); return select(kind, id);
@@ -1798,6 +1805,12 @@ function bind() {
   for (const id of ["detector", "release", "quality", "mjd-start", "mjd-end", "wave-start", "wave-end"]) $(id).addEventListener("change", updateFilter);
   $("clear-filters").onclick = () => runAction({ dataset: { action: "clear-filters" } });
   $("chart-kind").onchange = () => changeChart($("chart-kind").value);
+  $("chart").onchange = e => {
+    if (e.target.matches("[data-series-picker]")) {
+      changeChart("flux", e.target.value);
+      $("chart").querySelector("[data-series-picker]")?.focus({ preventScroll: true });
+    }
+  };
   $("open-measurements-window").onclick = () => {
     $("window-status").textContent = "";
     if (measurements.open()) openPanel("none");

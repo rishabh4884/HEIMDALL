@@ -7,11 +7,14 @@ export function nextChecks(state) {
   const paths = pathsFor(state);
   if (!paths.length) return "";
   const item = p => `<article><h4>${h(p.title)}</h4><p>${h(p.finding)}</p>${para(p.test)}
-    ${stack([action(p.label, "inspect-path", p.problem)])}</article>`;
+    ${stack([...(p.problem === "cadence" ? [action("See wavelength by visit", "chart", "cadence")] : []),
+      ...(p.problem === "systematics" && doc.analyses?.variability?.verdict_series_id ?
+        [action("Compare scatter with field stars", "series", doc.analyses.variability.verdict_series_id)] : []),
+      action(p.label, "inspect-path", p.problem)])}</article>`;
   return `<section class="next-checks" aria-label="Checks for this investigation">
     ${item(paths[0])}
     ${archival(doc) ? stack([action("Plan a follow-up", "followup", doc.investigation_id, "Review settings, alternatives and transfer before running"),
-      action("Check other surveys", "surveys", "", "Trace earlier positions and repeated infrared measurements")]) : ""}
+      action("Check other surveys", "surveys", "", "2MASS positions, NEOWISE infrared visits and Gaia optical time series")]) : ""}
     ${paths.length > 1 ? details(`Other checks (${paths.length - 1})`, paths.slice(1).map(item).join("")) : ""}
   </section>`;
 }

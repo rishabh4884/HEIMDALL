@@ -54,6 +54,8 @@ measured outcomes: `docs/NASA_TARGET_MATRIX.md`; requirements: `docs/REQUIREMENT
 
 ## Other survey observations
 
+Open **Measurements → Wavelength by visit** to see which wavelengths overlap in time. In **Flux over time** choose a single passband to see its repeated visits and [matched-star check](docs/NASA_TARGETS.md#how-the-field-check-works). Open triangles show upper limits and hollow circles show excluded readings. Move over a plot or focus a point and press the arrow keys to read exact values. Select the readout to open its observation. The linked measurements window shares the selected band and observation.
+
 Open **Survey history** on the sky to play NEOWISE visits, inspect frames and exclusions, mark an earlier 2MASS position or investigate a separate nearby source. Its linked window follows the active record. The command line also accepts `python3 -m heimdall survey-history --target NASA-02` or a position with `--ra` and `--dec`. See [Survey history](docs/SURVEY_HISTORY.md) for quality checks and limits.
 
 Find published [Gaia DR3 time series](docs/OPTICAL_HISTORY.md) with `python3 -m heimdall optical-history --target NASA-05` or supply `--ra` and `--dec`. Append `--source-id` with an exact listed identifier to inspect G, BP and RP observations and test for long periods.

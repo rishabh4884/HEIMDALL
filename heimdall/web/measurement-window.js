@@ -47,6 +47,12 @@ export function measurementWindow({ state, matches, changeChart, toggleTable, ac
     view = { win, doc, plot, subject, subtitle: doc.getElementById("chart-subtitle") };
     doc.getElementById("chart-kind").onchange = e => changeChart(e.target.value);
     doc.getElementById("chart-table").onclick = toggleTable;
+    plot.onchange = e => {
+      if (e.target.matches("[data-series-picker]")) {
+        changeChart("flux", e.target.value);
+        plot.querySelector("[data-series-picker]")?.focus({ preventScroll: true });
+      }
+    };
     plot.addEventListener("click", e => {
       const el = e.target.closest("[data-action]");
       if (el) act(el);

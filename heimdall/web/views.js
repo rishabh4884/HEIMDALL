@@ -4,6 +4,7 @@ import { action, badge, details, empty, facts, finite, group, h, json, label, li
 import { nextChecks } from "./evidence-paths.js";
 import { formatEpoch } from "./timeline.js";
 import { controlLink, fieldControlView } from "./field-controls.js";
+import { seriesEvidence } from "./variability-view.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -186,6 +187,7 @@ export function evidencePage(state, matches) {
   const claims = list(state.claims?.claims);
   return `${regionBlock(state)}
     ${samplingView(doc)}
+    ${seriesEvidence(doc)}
     ${claims.length ? group("Claims (gated)", table(["Analysis", "Claim type", "Strength", "Gate"], claims.map((c) =>
       [h(label(c.analysis)), `<button type="button" class="text-button" data-action="claim" data-id="${h(c.claim_id)}">${h(c.claim_type)}</button>`, h(label(c.strength || "—")), c.gate?.passed ? "passed" : `failed: ${h(list(c.gate?.failed_required).join(", "))}`]))) : ""}
     ${list(doc.evidence).length ? group("Evidence records", (archivedCoordinateFit(doc) ? para("Archived evidence. Catalogue motion comparisons in this version assumed a fixed coordinate. The current claim uses the measured positions only.") : "") + table(["Evidence", "Statement", "Group"], doc.evidence.map((e) =>
