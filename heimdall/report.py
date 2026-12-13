@@ -38,9 +38,13 @@ def build_report(result: dict, versions: list[dict] | None = None) -> dict:
         "hypotheses_note": "a SUPPORTED hypothesis is favoured only over the alternatives that were tested; CANNOT_EXCLUDE / NOT_ASSESSABLE "
                            "alternatives remain open, which is why the matching claim may read CONSISTENT_WITH",
         "limitations": sorted(set((an.get("variability") or {}).get("caveats", []) + (an.get("motion") or {}).get("limitations", []) + list(result.get("warnings") or []))),
-        "versions": versions or [], "supersedes": result.get("supersedes"),
+        "versions": versions or [], "supersedes": result.get("supersedes"), "recheck": result.get("recheck"),
+        "motion_checks": {k: an["motion"][k] for k in ("visit_check","instrument_check","catalogue_check") if k in (an.get("motion") or {})},
+        "field_comparisons": [{"series_id": row.get("series_id"), **row["test"]["control_comparison"]}
+                              for row in (an.get("variability") or {}).get("series") or [] if (row.get("test") or {}).get("control_comparison")],
         "reproduce": {"command": result.get("reproduce"), "api": f"GET /api/v1/investigations/{result.get('investigation_id')}",
-                      "offline": "import an evidence bundle (python3 -m heimdall evidence import) and replay with HEIMDALL_OFFLINE=1"}}
+                      "offline": ("The original investigation version must be present locally. Recheck reuses its recorded measurements."
+                                  if result.get("recheck") else "import an evidence bundle (python3 -m heimdall evidence import) and replay with HEIMDALL_OFFLINE=1")}}
 
 
 def render_markdown(rep: dict) -> str:
@@ -54,6 +58,24 @@ def render_markdown(rep: dict) -> str:
         gate = "passed" if c["gate"]["passed"] else "failed: " + ", ".join(c["gate"]["failed_required"])
         lines.append(f"| {c['analysis']} | {c['claim_type']}" + (f" (from {c['downgraded_from']})" if c.get("downgraded_from") else "")
                      + f" | {c.get('strength')} | {gate} | {c['statement'].replace('|', '/')} |")
+    if rep.get("recheck"):
+        origin = rep["recheck"]
+        lines += ["", "## Local reanalysis", "", f"Original version `{origin['parent']}`. {origin['scope']}",
+                  f"Measurement settings `{origin.get('measurement_config_hash')}`. Analysis settings `{origin.get('analysis_config_hash')}`.",
+                  f"Recorded measurements `{origin['input_measurements_hash']}`."]
+    checks = rep.get("motion_checks") or {}
+    if checks:
+        lines += ["", "## Motion checks", ""]
+        for key in ("catalogue_check","instrument_check"):
+            if checks.get(key):
+                lines.append(checks[key]["reason"])
+        visits = checks.get("visit_check")
+        if visits and visits.get("n_tested"):
+            lines.append(f"Motion remained above threshold in {visits['n_retained']} of {visits['n_tested']} eligible whole-epoch omissions.")
+    if rep.get("field_comparisons"):
+        lines += ["", "## Matched comparison stars", ""]
+        for row in rep["field_comparisons"]:
+            lines.append(f"- `{row['series_id']}`. {row['reason']}")
     lines += ["", "## Patterns", ""]
     for d in rep["patterns"]["dimensions"]:
         lines.append(f"- **{d['dimension']}**: {d['status']}" + (f" -- {d.get('finding')}" if d.get("finding") else "") + (f" ({d['reason']})" if d.get("reason") else ""))

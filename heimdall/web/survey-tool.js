@@ -9,7 +9,7 @@ export function surveySubject(state, override, field) {
   if (state.loading) return { name: "Loading selection…", disabledCentre: true, disabled: "Waiting for its saved position." };
   if (doc?.data_origin === "SYNTHETIC") return { name: "Synthetic field", disabledCentre: true, disabled: "Choose a real sky position to use survey catalogues." };
   if (!override && doc?.investigation_id)
-    return { name: doc.target?.name || doc.investigation_id, query: { version: doc.investigation_id } };
+    return { name: doc.target?.name || doc.investigation_id, query: { version: doc.recheck?.parent || doc.investigation_id } };
   if (!override && state.error) return { name: "Selection unavailable", disabled: "Use the map centre or select another record." };
   const { ra, dec } = override || field;
   return { name: `ICRS ${number(ra, 7)}°, ${number(dec, 7)}°`, override: !!override, query: { ra, dec } };

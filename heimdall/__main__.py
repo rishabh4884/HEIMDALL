@@ -147,8 +147,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--source-id", help="exact Gaia DR3 identifier in the returned field")
     s.add_argument("--json", action="store_true", help="include catalogue provenance, flags, visits, power spectrum and screening tests")
     s = sub.add_parser("target", help="named (NASA-01..05) or coordinate-addressable target investigations")
-    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "claims", "followup", "followup-run", "report"])
-    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment")
+    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "claims", "followup", "followup-run", "report"])
+    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. For recheck, use a saved tinv: version.")
     s.add_argument("--ra", type=float)
     s.add_argument("--dec", type=float)
     s.add_argument("--category", default="MOVING_OBJECT", choices=["MOVING_OBJECT", "VARIABLE_STAR"], help="for --ra/--dec targets")
@@ -166,7 +166,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--no-context", action="store_true")
     s.add_argument("--write", type=Path, help="matrix: write markdown here")
     s.add_argument("--reason", help="reevaluate: why the saved verdict is re-evaluated (recorded in the new version)")
-    s.add_argument("--dry-run", action="store_true", help="reevaluate: report the change without writing")
+    s.add_argument("--dry-run", action="store_true", help="reevaluate or recheck without writing")
     s.add_argument("--json", action="store_true")
     s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("data", help="SPHEREx data service: inventory, jobs, worker, prefetch, sync, freshness, retention")
@@ -559,6 +559,12 @@ def _target(engine, args) -> int:
         return 0
     if args.action == "show":
         _print(engine.target_result(args.target), True)
+        return 0
+    if args.action == "recheck":
+        from .targets.recheck import recheck_measurements
+        result, created = recheck_measurements(engine.settings.state_dir, engine.config, args.target, dry_run=args.dry_run)
+        _print({"created": created, "dry_run": args.dry_run, "investigation_id":result["investigation_id"],
+                "status": result["status"], "recheck":result["recheck"], "analyses":result["analyses"]}, True)
         return 0
     if args.action == "report":  # portable report (JSON + Markdown) from the saved result; --write <path.md> also writes <path>.json
         from .report import build_report, render_markdown, to_json

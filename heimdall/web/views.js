@@ -28,12 +28,38 @@ export function value(v) {
 }
 
 export function statusChips(doc, claim) {
+  const test = doc?.status?.test_status;
+  const method = claim?.method_validation === "UNVALIDATED_ON_REAL_DATA" ? "Needs validation on real data" :
+    label(claim?.method_validation?.state || claim?.method_validation || claim?.strength || "Not recorded");
   return `<div class="status-grid" role="list">
     <div role="listitem"><span>Execution (software)</span>${badge(label(doc?.status?.execution || "—"), "good")}</div>
-    <div role="listitem"><span>Scientific test status</span>${badge(label(doc?.status?.test_status || "—"), "warn")}</div>
-    ${claim ? `<div role="listitem"><span>Claim</span>${badge(claim.claim_type, "claim")}</div>
-    <div role="listitem"><span>Method validity</span>${badge(label(claim.strength || claim.method_validation?.state || "Not recorded"), "warn")}</div>` : ""}
+    <div role="listitem"><span>Scientific test status</span>${badge(test === "PASSED" ? "Test completed" : label(test || "—"), "warn")}</div>
+    ${claim ? `<div role="listitem"><span>Claim</span>${badge(label(claim.claim_type), "claim")}</div>
+    <div role="listitem"><span>Method validity</span>${badge(method, "warn")}</div>` : ""}
   </div>`;
+}
+
+export function recheckView(doc, versions, compact = false) {
+  const id = doc.investigation_id, branch = doc.recheck;
+  if (!id || doc.run_id) return "";
+  if (branch?.parent) {
+    const status = obj => `${h(label(obj?.verdict || "Not run"))}<br><small>${h(obj?.version)}</small>`;
+    const rows = ["motion","variability"].map(k => [label(k),status(branch.before?.[k]),status(branch.after?.[k])]);
+    const body = para(branch.scope) + table(["Test","Original","Rechecked"],rows) +
+      facts([["Measurement version",branch.measurement_methods_version],["Analysis version",branch.analysis_methods_version],
+        ["Measurement settings",branch.measurement_config_hash],["Analysis settings",branch.analysis_config_hash],
+        ["Measurements hash",branch.input_measurements_hash]]) +
+      stack([action("Open original measurements","version",branch.parent,branch.parent),
+        action("Compare versions","compare-parent",branch.parent)]);
+    return `<div class="recheck-origin">${details("Local recheck · same observations",body)}</div>`;
+  }
+  if (!["COMPLETED","PARTIAL"].includes(doc.status?.execution) || !list(doc.measurements).some(m => m.status === "MEASURED")) return "";
+  const children = list(versions?.versions).filter(v => v.recheck_of === id);
+  const now = versions?.current_methods_version;
+  const current = children.find(v => now && v.methods_version === now && v.config_hash === versions?.current_config_hash);
+  if (current) return stack([action("Open rechecked measurements","version",current.investigation_id,"Same exposures · current analysis methods")]);
+  if (compact && now === doc.methods_version && versions?.current_config_hash === doc.config_hash) return "";
+  return stack([action("Recheck saved measurements","recheck",id,"Run current motion and brightness tests locally. Save a separate version and keep the original.")]);
 }
 
 export function answerPage(state) {
@@ -50,17 +76,19 @@ export function answerPage(state) {
   return `${synthetic ? `<p class="synthetic-flag">SYNTHETIC · NOT REAL DATA</p>` : ""}
     <section class="quick-answer" aria-labelledby="qa-title"><h3 id="qa-title">${h(reading?.title || "Quick answer")}</h3>
       <p>${h(reading?.text || claims?.quick_answer || (state.panelErrors.claims ? "The evidence checks could not be loaded." : "Loading the gated answer…"))}</p>
-      ${para(reading?.scope)}</section>
+      ${para(reading?.scope)}
+      ${list(reading?.available).length ? stack(reading.available.map(item => action(item.title,"chart",item.chart,item.detail))) : ""}</section>
+    ${recheckView(doc, state.versions, true)}
     ${nextChecks(state)}
     ${doc.target?.category === "VARIABLE_STAR" ? "" : motionView(doc)}
     ${statusChips(doc, head)}
     ${state.panelErrors.claims ? empty(`Claims unavailable: ${state.panelErrors.claims}`, true) : ""}
-    ${head ? group("Scientific interpretation", `<p class="claim-type">${h(head.claim_type)}${head.downgraded_from ? ` <small>(downgraded from ${h(head.downgraded_from)})</small>` : ""}</p>
-      ${para(plainClaim(head.claim_type))}${para(head.statement)}
+    ${head ? group("Claim details", `${details("Formal classification and scope", `<p class="claim-type">${h(head.claim_type)}${head.downgraded_from ? ` <small>(downgraded from ${h(head.downgraded_from)})</small>` : ""}</p>
+      ${para(plainClaim(head.claim_type))}${para(head.statement)}`)}
       ${list(head.values).length ? table(["Quantity", "Value"], head.values.map((v) => [h(label(v.name || v.quantity)), h(value(v))])) : ""}
       <h4>What this does not establish</h4>${list(head.does_not_establish).map((x) => `<p class="compact">• ${h(x)}</p>`).join("") || para("Not stated.")}
       ${stack([action("Open the full claim and its gate checks", "claim", head.claim_id, `${list(head.gate?.checks).length} checks · ${head.gate?.passed ? "gate passed" : "gate failed"}`)])}`) : ""}
-    ${doc.investigation_id && latestUsable && doc.investigation_id !== latestUsable ? `<p class="notice compact">You are viewing an older immutable version. The latest usable result is ${h(latestUsable)}.</p>
+    ${!doc.recheck && doc.investigation_id && latestUsable && doc.investigation_id !== latestUsable ? `<p class="notice compact">You are viewing a pinned version. The latest usable result is ${h(latestUsable)}.</p>
       ${stack([action("Open the latest usable result", "version", latestUsable)])}` : ""}
     ${failedAttempt ? group("Latest attempt (did not replace this result)", para(`${attempt.investigation_id}: ${label(attempt.status?.execution)}. ${attempt.status?.reason || ""}`) +
       stack([action("Inspect the latest attempt", "version", attempt.investigation_id, "Separate from the usable result")])) : ""}
@@ -248,9 +276,11 @@ export function historyPage(state) {
   const versions = list(state.versions?.versions);
   const current = doc.investigation_id;
   return `<h3>Immutable versions</h3>
+    ${recheckView(doc, state.versions)}
     <p class="compact">Latest usable, latest attempt and the viewed version are separate. A blocked rerun never replaces the usable result.</p>
     ${stack(versions.map((v) => action(v.investigation_id, "version", v.investigation_id, [v.is_latest_usable ? "Latest usable" : "", v.is_latest_attempt ? "Latest attempt" : "",
-      v.investigation_id === current ? "Viewing" : "", v.superseded_by ? `Superseded by ${v.superseded_by}` : "", v.supersession_reason ? `Why: ${v.supersession_reason}` : "",
+      v.investigation_id === current ? "Viewing" : "", v.recheck_of ? `Recheck of ${v.recheck_of}` : "",
+      v.superseded_by ? `Superseded by ${v.superseded_by}` : "", v.supersession_reason ? `Why: ${v.supersession_reason}` : "",
       `${label(v.status?.execution)} / ${label(v.status?.test_status)}`, v.created_at?.slice(0, 10)].filter(Boolean).join(" · "))), "No saved versions.")}
     ${versions.length > 1 ? compareForm(current, versions.map((v) => v.investigation_id).filter((x) => x !== current)) : ""}
     ${notesBlock(state)}`;

@@ -25,6 +25,7 @@ Endpoints (prefix ``/api/v1``):
   GET  /targets/{target_id}/versions   every saved version (newest first) with supersession links
   GET  /targets/{target_id}/claims     auditable claims of the latest usable result (heimdall.claims/1.0); also /investigations/{id}/claims
   GET  /investigations/{investigation_id}   an immutable saved investigation version
+  POST /investigations/{investigation_id}/recheck  {}    reanalyse the frozen measurements into a separate version
   GET  /coverage?ra&dec&radius[&detectors][&offset][&limit]   observations from the local index, or an INDEX job
   POST /investigations                 {"target_id": "NASA-01"} or {"ra":..,"dec":..,"category":..}, optional "options"
                                        -> 200 completed result, or 202 data_status with a job id (reconnect with GET /jobs/{id})
@@ -333,6 +334,14 @@ class Api:
                 if fmt not in ("json", "md"):
                     raise ApiError(400, "INPUT_INVALID", "format must be json or md")
                 return 200, rep if fmt == "json" else {"markdown": render_markdown(rep)}
+        if route == ("POST", "investigations") and len(p) == 3 and p[2] == "recheck":
+            from .targets.recheck import recheck_measurements
+            if body != {} or query:
+                raise ApiError(400, "INPUT_INVALID", "Recheck uses only the selected version and takes no options.")
+            if not RE_INV.fullmatch(p[1]):
+                raise ApiError(400, "INPUT_INVALID", "Select an investigation version.")
+            result, created = recheck_measurements(self.engine.settings.state_dir, self.engine.config, p[1])
+            return 201 if created else 200, {"investigation_id": result["investigation_id"], "recheck": result["recheck"], "created": created}
         if route == ("POST", "investigations") and len(p) == 3 and p[2] == "exposure-reviews":
             from .targets.exposure_review import SCOPES, save_review
             if not isinstance(body, dict) or set(body) != {"scope"} or body["scope"] not in SCOPES:
@@ -484,12 +493,16 @@ class Api:
             sup = doc.get("supersedes") or {}
             out.append({"investigation_id": doc.get("investigation_id"), "created_at": doc.get("created_at"), "status": doc.get("status"),
                         "supersedes": sup.get("investigation_id"), "supersession_reason": sup.get("reason"),
+                        "recheck_of": (doc.get("recheck") or {}).get("parent"), "methods_version": doc.get("methods_version"),
+                        "config_hash": doc.get("config_hash"),
                         "is_latest_usable": doc.get("investigation_id") == latest, "is_latest_attempt": doc.get("investigation_id") == attempt})
         out.sort(key=lambda v: v["created_at"] or "", reverse=True)
         superseded = {v["supersedes"]: v["investigation_id"] for v in out if v["supersedes"]}
         for v in out:
             v["superseded_by"] = superseded.get(v["investigation_id"])
-        return {"target_id": tid, "latest_usable": latest, "latest_attempt": attempt, "versions": out[:200]}
+        from .targets.investigate import TARGET_METHODS_VERSION
+        return {"target_id": tid, "latest_usable": latest, "latest_attempt": attempt, "versions": out[:200],
+                "current_methods_version": TARGET_METHODS_VERSION, "current_config_hash": self.engine.config.hash}
 
     def submit_run(self, body: dict) -> tuple[int, dict]:
         """Explicit blind field run (never started by browsing). 200 = stored identical run; 202 = durable job."""

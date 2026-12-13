@@ -450,6 +450,27 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     result["detectability"] = _detectability(measurements, wise)
     # 7. analyses ------------------------------------------------------------------------------
     note("analysing")
+    primary = analyse_record(result, spec, ref, config)
+    # 8. blind pipeline run -----------------------------------------------------------------------
+    if opts.blind_pipeline and n_meas:
+        note("running the blind HEIMDALL pipeline on the same exposures")
+        result["blind_pipeline"] = _blind_pipeline({"source": source, "config": config, "settings": settings, "registry": registry, "store": store},
+                                                   [o.obs_id for o in selected if any(m["obs_id"] == o.obs_id and m["status"] == "MEASURED" for m in measurements)],
+                                                   (cen.ra_deg % 360.0, cen.dec_deg), size, spec, ref, measurements, opts, progress)
+    else:
+        result["blind_pipeline"] = {"status": "NOT_RUN", "reason": "disabled or no measured image"}
+    # 9. conclusion -----------------------------------------------------------------------------------
+    test_status, why = _test_status(spec, primary, n_meas, len(selected))
+    result["conclusion"] = hypotheses.plain_language(spec.name, spec.category, ref, primary, result["coverage"], test_status)
+    result["conclusion"]["test_status_reason"] = why
+    partial = bool(result["warnings"]) or bool(result["failed_items"])
+    return _finish(result, created, "PARTIAL" if partial else "COMPLETED", test_status, why, settings, opts, store)
+
+
+def analyse_record(result: dict, spec: TargetSpec, ref: ReferenceAstrometry, config: EngineConfig) -> dict:
+    """Apply the same analysis and reasoning to fresh or frozen measurements."""
+    measurements = result["measurements"]
+    ctx = result.get("context") or {}
     analyses = {"motion": analyse_motion(measurements, ref, config.association.registration_floor_arcsec,
                                          epoch_gap_days=config.temporal.epoch_gap_days),
                 "variability": analyse_variability(measurements, config,
@@ -465,20 +486,7 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
                                   insufficient_slug=f"insufficient_evidence_{dimension}" if i else "insufficient_evidence")
         result["hypotheses"].extend(dict(h, analysis=dimension) for h in hyps)
         result["evidence"].extend(evidence)
-    # 8. blind pipeline run -----------------------------------------------------------------------
-    if opts.blind_pipeline and n_meas:
-        note("running the blind HEIMDALL pipeline on the same exposures")
-        result["blind_pipeline"] = _blind_pipeline({"source": source, "config": config, "settings": settings, "registry": registry, "store": store},
-                                                   [o.obs_id for o in selected if any(m["obs_id"] == o.obs_id and m["status"] == "MEASURED" for m in measurements)],
-                                                   (cen.ra_deg % 360.0, cen.dec_deg), size, spec, ref, measurements, opts, progress)
-    else:
-        result["blind_pipeline"] = {"status": "NOT_RUN", "reason": "disabled or no measured image"}
-    # 9. conclusion -----------------------------------------------------------------------------------
-    test_status, why = _test_status(spec, primary, n_meas, len(selected))
-    result["conclusion"] = hypotheses.plain_language(spec.name, spec.category, ref, primary, result["coverage"], test_status)
-    result["conclusion"]["test_status_reason"] = why
-    partial = bool(result["warnings"]) or bool(result["failed_items"])
-    return _finish(result, created, "PARTIAL" if partial else "COMPLETED", test_status, why, settings, opts, store)
+    return primary
 
 
 def _flag_counts(measurements: list[dict]) -> dict:
@@ -515,6 +523,10 @@ def _test_status(spec: TargetSpec, primary: dict, n_meas: int, n_sel: int) -> tu
     return "PASSED", "analysis completed with a reported verdict; the verdict itself may be a non-detection"
 
 
+def target_result_hash(result):
+    return canonical_hash({k: result.get(k) for k in ("target", "reference", "coverage", "analyses", "hypotheses", "conclusion", "config_hash")})
+
+
 def _finish(result: dict, created: datetime, execution: str, test_status: str, why: str, settings: Settings, opts: TargetOptions, store) -> dict:
     result["status"] = {"execution": execution, "test_status": test_status, "reason": why}
     if "conclusion" not in result:
@@ -533,7 +545,7 @@ def _finish(result: dict, created: datetime, execution: str, test_status: str, w
         if value is not None:
             command += f" --{flag} {value}"
     result["reproduce"] = command + ("" if opts.context else " --no-context") + ("" if opts.blind_pipeline else " --no-blind")
-    result["results_hash"] = canonical_hash({k: result.get(k) for k in ("target", "reference", "coverage", "analyses", "hypotheses", "conclusion", "config_hash")})
+    result["results_hash"] = target_result_hash(result)
     out = plain(result)
     if opts.save:
         d = Path(settings.state_dir) / "targets" / tid

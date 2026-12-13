@@ -109,3 +109,20 @@ For a coordinate target, HEIMDALL compares Gaia sources at the input seed epoch 
 The motion chart retains measured positions and their uncertainties even when a catalogue prediction is unavailable. A model comparison tests motion against a fixed position. Registration, blending and time coverage still constrain the interpretation. An empty exposure search reports the collection and filters as the limit. A failed search leaves coverage unknown.
 
 **Prepare a new run of this target** on a saved archive investigation reuses its request coordinates at their original precision, selected detectors, observing window and other supported options. Older saved coordinate fits may contain a comparison against their own fixed input position. Their current claim explains how to rerun them. Local FITS investigations can be repeated with the command in **Evidence → Reproduce** and the original directory configured in `HEIMDALL_LOCAL_FITS_DIR`.
+
+## Recheck saved measurements
+
+Choose **Recheck saved measurements** on an investigation or in its version history. This runs locally against
+the selected version. The original acquisition, the latest usable result and the latest attempt stay in place.
+A rechecked version has its own permanent link. Expand **Local recheck** to see both methods and verdicts,
+original and current settings, a fingerprint of the saved measurements, and a direct version comparison.
+
+The operation repeats the motion and brightness analyses, neighbour summary, hypotheses, evidence and conclusion.
+The original image fits, star selections, catalogue, flags and blind search are reused. This cannot fill missing
+exposures, rerun a failed source search or add comparison stars. The survey tool uses the original version's
+coordinates and linked survey snapshots. To repeat measurements themselves, prepare a new investigation.
+
+From the command line run `python3 -m heimdall target recheck <investigation-id> --dry-run` for a preview.
+Omit `--dry-run` to store the separate version. The corresponding local API is
+`POST /api/v1/investigations/{investigation-id}/recheck` with an empty JSON object. Repeated submissions with
+the same inputs, settings and analysis return the existing version. The parent must be the original pinned version.

@@ -27,6 +27,18 @@ def record():
 
 
 class PathTests(unittest.TestCase):
+    def test_limited_fit_leads_to_recorded_measurements_without_positive_inference(self):
+        from heimdall.targets.claims import reading
+        claim = {"analysis":"motion", "claim_id":"example", "claim_type":"NOT_ASSESSABLE", "statement":"No motion fit."}
+        doc = {"analyses":{"motion":{"n_usable":1,"n_images":4}, "variability":{"light_curve":[
+            {"usable":True,"wavelength_um":1.1},{"usable":False,"wavelength_um":.5},{"usable":True,"wavelength_um":4.2}],
+            "upper_limits":[{"obs_id":"x","upper_limit_3sigma_ujy":3.}]}}}
+        got = reading(claim,doc)
+        self.assertEqual([x["chart"] for x in got["available"]],["spectrum","flux"])
+        self.assertIn("1.100–4.200",got["available"][0]["detail"])
+        self.assertEqual(reading(claim, {})["available"],[])
+        self.assertEqual(got["claim_type"], "NOT_ASSESSABLE")
+
     def test_compact_reading_never_restores_an_assertion_downgraded_by_the_gate(self):
         from heimdall.targets.claims import reading
         claim = {"analysis": "motion", "claim_id": "example", "statement": "The obsolete claim.",

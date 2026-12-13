@@ -277,6 +277,29 @@ async function addNote(form) {
   } catch (e) { err.textContent = `${describe(e).title}: ${describe(e).message}. Your text was kept.`; }
 }
 
+async function recheckSaved(id, button) {
+  if (state.doc?.investigation_id !== id || state.doc.recheck || button.disabled) return;
+  const gen = state.gen;
+  const caption = button.querySelector("span"), original = caption?.innerHTML;
+  button.disabled = true;
+  if (caption) caption.textContent = "Checking the recorded measurements…";
+  try {
+    const response = await client.post(`/investigations/${id}/recheck`, {});
+    if (gen !== state.gen || state.doc?.investigation_id !== id) return;
+    if (!response.investigation_id || response.recheck?.parent !== id) {
+      notice("The returned record belongs to a different investigation. The current view was kept.", "error");
+      return;
+    }
+    await openRecord("version",response.investigation_id);
+    announce("Rechecked the saved measurements. The original remains in History.");
+  } catch (e) {
+    if (gen === state.gen) notice(describe(e).message, "error");
+  } finally {
+    button.disabled = false;
+    if (caption) caption.innerHTML = original;
+  }
+}
+
 function openRecord(kind, id, extra = {}) {
   ++viewRequest; applyingView = 0;
   state.compare = null;
@@ -1671,6 +1694,13 @@ function runAction(el) {
     case "constellation": return openRecord("constellation", id);
     case "target": close(); return openRecord("target", id);
     case "version": close(); return openRecord("version", id);
+    case "recheck": return recheckSaved(id, el);
+    case "compare-parent": {
+      const b = state.doc?.investigation_id;
+      if (!b || state.doc?.recheck?.parent !== id) return;
+      state.compare = { a: id, b };
+      return openTrace("compare", `${id}..${b}`, {push:true,request:()=>client.get("/compare", {params:{a:id,b}})});
+    }
     case "run": close(); return openRecord("run", id);
     case "tab": return setTab(id);
     case "judge": close(); return openRecord("target", "NASA-02");

@@ -871,6 +871,24 @@ try {
     await click("#finding-report");
     assert((await text("#record")).includes("Motion sampling") && !(await text("#record")).includes("Point-source image fits"), "wrong requested scope");
   });
+  if (WRITES) await check("rechecking measurements opens a separate version with its original and visit checks", async () => {
+    await go("/?target=NASA-02");
+    await waitFor('document.querySelector("[data-action=recheck],.quick-answer + .stack [data-action=version]")');
+    await click("[data-action=recheck],.quick-answer + .stack [data-action=version]");
+    await waitFor('document.querySelector(".recheck-origin") && document.querySelector(".visit-review")');
+    const before = await evaluate('return document.querySelector(".recheck-origin [data-action=version]").dataset.id');
+    const pin = new URLSearchParams(await evaluate("return location.search")).get("version");
+    assert(pin && before !== pin && pin.startsWith("tinv:NASA-02:"), "missing separate version");
+    await click(".recheck-origin summary");
+    await shot("motion-recheck");
+    await click(".recheck-origin [data-action=compare-parent]");
+    await waitFor('new URLSearchParams(location.search).has("cmp") && document.querySelector("#record").textContent.includes("Shared inputs")');
+    await go("/?version=" + encodeURIComponent(pin));
+    await click(".recheck-origin summary");
+    await click(".recheck-origin [data-action=version]");
+    await waitFor(`new URLSearchParams(location.search).get("version")===${JSON.stringify(before)} && !document.querySelector(".recheck-origin")`);
+    return before + " linked to " + pin;
+  });
   if (WRITES) await check("review notes: saved, labelled as human notes, persisted across reload", async () => {
     await go("/?target=NASA-02&tab=history");
     await waitFor(`document.querySelector("#note-form")`);

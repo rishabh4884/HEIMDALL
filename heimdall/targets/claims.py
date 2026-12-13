@@ -26,7 +26,7 @@ from .control_series import rank_supported, verdict_series
 from .motion import legacy_coordinate_fit
 
 CLAIMS_SCHEMA = "heimdall.claims/1.0"
-CLAIMS_METHOD_VERSION = "1.5.0"  # Gated workbench reading and version-specific paths alongside the original claim record.
+CLAIMS_METHOD_VERSION = "1.6.0"  # Matched-star rank gate, motion diagnostics and observed alternatives.
 
 # What each analysis verdict may claim. Strength order (strongest first) is used for downgrades.
 MOTION_CLAIMS = {
@@ -359,7 +359,26 @@ def reading(head: dict | None, result: dict) -> dict | None:
     elif head.get("strength") == "PROVISIONAL_UNVALIDATED_METHOD":
         title += " · provisional"
         text = text.removeprefix("Provisional (method not validated on real data): ")
-    return {"title": title, "text": text, "claim_id": head["claim_id"], "claim_type": assessment,
+    available = []
+    if assessment in ("NOT_ASSESSABLE", "LIMITED_BY_DATA", "INCONCLUSIVE", "NON_DETECTION"):
+        var = (result.get("analyses") or {}).get("variability") or {}
+        curve = var.get("light_curve") or []
+        usable = [p for p in curve if p.get("usable") and _finite_positive(p.get("wavelength_um"))]
+        upper = (var.get("upper_limits") or [])
+        if usable:
+            waves = [p["wavelength_um"] for p in usable]
+            span = f"{min(waves):.3f}–{max(waves):.3f} µm" if min(waves) != max(waves) else f"{min(waves):.3f} µm"
+            available.append({"chart": "spectrum", "title": "Inspect the spectrum",
+                              "detail": f"{len(usable)} usable flux {'readings' if len(usable) != 1 else 'reading'} at {span}. The readings can come from different visits."})
+        if upper:
+            available.append({"chart":"flux", "title": "Inspect the brightness limits",
+                              "detail": f"{len(upper)} upper limits constrain how bright the source could be at those visits."
+                                        if len(upper) > 1 else "One upper limit constrains the brightness at its recorded visit."})
+        motion = (result.get("analyses") or {}).get("motion") or {}
+        if kind != "motion" and motion.get("track"):
+            available.append({"chart":"motion", "title":"Inspect the measured positions",
+                              "detail": f"{len(motion['track'])} positions can be examined separately from the brightness test."})
+    return {"title": title, "text": text, "claim_id": head["claim_id"], "claim_type": assessment, "available": available,
             "scope": "The method still needs independent validation on real observations." if head.get("strength") == "PROVISIONAL_UNVALIDATED_METHOD"
             and assessment != "CANDIDATE" else None}
 
