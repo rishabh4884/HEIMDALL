@@ -38,7 +38,9 @@ def reevaluate_variability(state_dir: Path, config, target_id: str, *, reason: s
         return {"changed": False, "reason": "the saved investigation has no variability analysis", "investigation_id": old["investigation_id"]}
     if old.get("config_hash") != config.hash:
         raise HeimdallError.of(ErrorCode.INPUT_INVALID, "engine configuration differs from the saved investigation; run a full investigation instead")
-    var_new = plain(analyse_variability(old["measurements"], config))
+    ref = old.get("reference") or {}
+    var_new = plain(analyse_variability(old["measurements"], config,
+                                        target_gaia_id=ref.get("source_id") if ref.get("catalogue") == "Gaia DR3" else None))
     if _series_stats(var_new) != _series_stats(var_old):
         raise HeimdallError.of(ErrorCode.INPUT_INVALID, "per-series statistics do not reproduce from the saved measurements; a full rerun is required")
     if (var_new["verdict"], var_new["verdict_reason"]) == (var_old["verdict"], var_old["verdict_reason"]):

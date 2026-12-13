@@ -7,9 +7,8 @@ fraction of the bandwidth, see ``engine.temporal.build_series``) and each series
 
 Calibration and contamination are handled with the target's own field:
 
-- the same series construction and constant-flux test is applied to Gaia control stars measured in the same
-  images; their reduced chi2 distribution is the empirical false-alarm reference and gives the field error scale
-  (``engine.temporal.photometric_error_model``) applied to the target's flux errors when it exceeds 1;
+- only Gaia stars measured in every exposure of the same band enter its comparison.
+  Their scatter sets a shared error scale and a finite-sample reference rank.
 - saturation/non-linearity flags, neighbour contamination, pipeline-version mixing and single-detector coverage
   are reported as caveats that downgrade the verdict instead of being silently ignored.
 
@@ -20,48 +19,54 @@ No period is ever fitted: ``period_assessment`` states the sampling requirement 
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import numpy as np
 
 from ..engine.config import EngineConfig
 from ..engine.spectral import assemble_spectrum, compare_point_sets
-from ..engine.temporal import (ComparableSeries, SeriesPoint, VariabilityResult, build_epochs, build_series,
-                               photometric_error_model, variability_test)
+from ..engine.temporal import ComparableSeries, SeriesPoint, VariabilityResult, build_epochs, build_series
+from .control_series import (DETECT_SIGMA, MIN_SNR, RANK_LIMIT, compare_field, finite, rank_reference)
 
-MIN_SNR = 3.0
-DETECT_SIGMA = 5.0
-FALSE_ALARM_LIMIT = 0.05
 MIN_EPOCHS_FOR_TREND = 3
 MIN_EPOCHS_FOR_PERIOD = 6  # and a baseline of at least two cycles of any candidate period
 CONTAMINATION_RATIO_LIMIT = 0.1
-MIN_CONTROL_SERIES = 5  # completed control series needed before an empirical false-alarm fraction is computed
-METHOD_VERSION = "1.3.1-provisional"  # Finite flux/error inputs and a shared bandpass tolerance across epochs.
+METHOD_VERSION = "1.4.0-provisional"
 
 
-def _point(m: dict, epoch_of: dict[str, int], gaia: str | None = None) -> tuple[SeriesPoint | None, dict | None]:
+def _point(m: dict, epoch_of: dict[str, int], duplicate=False) -> tuple[SeriesPoint, dict | None]:
     f = m["forced"]
     reasons: list[str] = []
-    usable = f["status"] == "MEASURED" and f.get("flux_ujy") is not None and f.get("flux_sigma_ujy")
+    flux, sigma = f.get("flux_ujy"), f.get("flux_sigma_ujy")
+    snr = flux / sigma if finite(flux) and finite(sigma) and sigma > 0 else None
+    usable = f.get("status") == "MEASURED" and finite(snr)
     if not usable:
         reasons += list(f.get("reasons") or ["FORCED_PHOTOMETRY_UNUSABLE"])
     if m.get("saturation_risk"):
         usable = False
         reasons.append("SATURATION_OR_NONLINEARITY_FLAGS")
+    if duplicate or m["obs_id"] not in epoch_of:
+        usable = False
+        reasons.append("DUPLICATE_EXPOSURE" if duplicate else "NO_VALID_EPOCH")
     wl = f.get("wavelength_um")
-    if wl is None or not math.isfinite(wl):
+    if not finite(wl) or wl <= 0:
         usable = False
         reasons.append("NO_WAVELENGTH")
-    snr = (f["flux_ujy"] / f["flux_sigma_ujy"]) if f.get("flux_ujy") is not None and f.get("flux_sigma_ujy") else None
+    if not finite(f.get("bandwidth_um")) or f["bandwidth_um"] <= 0:
+        usable = False
+        reasons.append("NO_BANDWIDTH")
+    if not m.get("detector") or not m.get("release"):
+        usable = False
+        reasons.append("UNKNOWN_DETECTOR_OR_RELEASE")
     limit = None
     if usable and snr is not None and snr < MIN_SNR:
         limit = {"obs_id": m["obs_id"], "mjd": m["mjd"], "wavelength_um": wl, "upper_limit_3sigma_ujy": max(f["flux_ujy"], 0.0) + 3.0 * f["flux_sigma_ujy"],
                  "state": "UPPER_LIMIT", "measured_flux_ujy": f["flux_ujy"], "sigma_ujy": f["flux_sigma_ujy"]}
         usable = False
         reasons.append("BELOW_3_SIGMA_CENSORED")
-    return (SeriesPoint(obs_id=m["obs_id"], mjd=m["mjd"], epoch_index=epoch_of.get(m["obs_id"]), detector=m.get("detector"), release=m.get("release"),
-                        pipeline_version=m.get("pipeline_version"), wavelength_um=wl, bandwidth_um=f.get("bandwidth_um"),
-                        wavelength_source=f.get("wavelength_source"), flux_ujy=f.get("flux_ujy"), flux_sigma_ujy=f.get("flux_sigma_ujy"),
+    return (SeriesPoint(obs_id=m["obs_id"], mjd=m.get("mjd") if finite(m.get("mjd")) else None, epoch_index=epoch_of.get(m["obs_id"]), detector=m.get("detector"), release=m.get("release"),
+                        pipeline_version=m.get("pipeline_version"), wavelength_um=wl if finite(wl) else None, bandwidth_um=f.get("bandwidth_um"),
+                        wavelength_source=f.get("wavelength_source"), flux_ujy=flux if finite(flux) else None, flux_sigma_ujy=sigma if finite(sigma) else None,
                         measurement="FORCED", det_id=None, quality_grade=None, peak_flags=list(f.get("peak_flags") or []), usable=bool(usable),
                         reasons=reasons), limit)
 
@@ -122,13 +127,13 @@ def series_comparability(s: ComparableSeries, meas_by_obs: dict[str, dict], err:
             "change_significance_allowed": status != "NOT_COMPARABLE"}
 
 
-def _trend(s: ComparableSeries, scale: float) -> dict:
+def _trend(s: ComparableSeries, scaled_systematic_fraction: float) -> dict:
     ep = {p.epoch_index for p in s.points if p.epoch_index is not None}
     if len(ep) < MIN_EPOCHS_FOR_TREND or len(s.points) < MIN_EPOCHS_FOR_TREND:
         return {"series_id": s.series_id, "status": "NOT_ASSESSABLE", "reason": f"fewer than {MIN_EPOCHS_FOR_TREND} epochs"}
     t = np.array([p.mjd for p in s.points], dtype=float)
     f = np.array([p.flux_ujy for p in s.points], dtype=float)
-    sg = np.array([p.flux_sigma_ujy for p in s.points], dtype=float) * scale
+    sg = np.hypot([p.flux_sigma_ujy for p in s.points], f * scaled_systematic_fraction)
     tt = (t - t.mean()) / 365.25
     w = 1.0 / sg ** 2
     A = np.vstack([np.ones_like(tt), tt]).T
@@ -151,55 +156,36 @@ def period_assessment(epochs: int, baseline_days: float, n_points: int) -> dict:
             "period_days": None}
 
 
-def analyse_variability(measurements: list[dict], cfg: EngineConfig, *, extra_caveats: list[str] | None = None) -> dict:
+def analyse_variability(measurements: list[dict], cfg: EngineConfig, *, extra_caveats: list[str] | None = None,
+                        target_gaia_id: str | None = None) -> dict:
     meas = [m for m in measurements if m["status"] == "MEASURED" and m.get("forced")]
-    epochs, epoch_of = build_epochs([(m["obs_id"], m["mjd"]) for m in meas if m.get("mjd") is not None], cfg.temporal.epoch_gap_days)
+    counts = Counter(m["obs_id"] for m in meas)
+    times = [(m["obs_id"], m["mjd"]) for m in meas if finite(m.get("mjd")) and counts[m["obs_id"]] == 1]
+    epochs, epoch_of = build_epochs(times, cfg.temporal.epoch_gap_days)
     pts, limits = [], []
     for m in meas:
-        p, lim = _point(m, epoch_of)
-        if p is not None:
-            pts.append(p)
+        p, lim = _point(m, epoch_of, counts[m["obs_id"]] != 1)
+        pts.append(p)
         if lim is not None:
             limits.append(lim)
-    baseline = float(max((p.mjd for p in pts if p.mjd), default=0) - min((p.mjd for p in pts if p.mjd), default=0))
-    # Control series from the same images.
-    by_control: dict[str, list[SeriesPoint]] = defaultdict(list)
-    for m in meas:
-        for c in m.get("control_fluxes", []):
-            by_control[c["gaia_source_id"]].append(SeriesPoint(
-                obs_id=m["obs_id"], mjd=m["mjd"], epoch_index=epoch_of.get(m["obs_id"]), detector=m.get("detector"), release=m.get("release"),
-                pipeline_version=m.get("pipeline_version"), wavelength_um=c["wavelength_um"], bandwidth_um=c["bandwidth_um"],
-                wavelength_source=None, flux_ujy=c["flux_ujy"], flux_sigma_ujy=c["flux_sigma_ujy"], measurement="FORCED", det_id=None,
-                quality_grade=None, peak_flags=[], usable=True))
-    ctl_results: list[VariabilityResult] = []
-    for gid, cp in by_control.items():
-        for s in build_series(cp, cfg.temporal.wavelength_tolerance_fraction, f"CTL:{gid}"):
-            ctl_results.append(variability_test(s, cfg.temporal))
-    err = photometric_error_model(ctl_results, min_series=10)
-    scale = float(err["scale"]) if err["status"] == "COMPLETED" and err["scale"] and err["scale"] > 1.0 else 1.0
-    ctl_ratio = np.array([r.chi2 / r.dof for r in ctl_results if r.status == "COMPLETED" and r.dof])
-    tgt_scaled = []
-    for p in pts:
-        q = SeriesPoint(**{**p.__dict__})
-        if q.flux_sigma_ujy:
-            q.flux_sigma_ujy = q.flux_sigma_ujy * scale
-        tgt_scaled.append(q)
-    series = build_series(tgt_scaled, cfg.temporal.wavelength_tolerance_fraction, "TGT")
-    series_out, results = [], []
+    baseline = max((t for _, t in times), default=0.) - min((t for _, t in times), default=0.)
+    series = build_series(pts, cfg.temporal.wavelength_tolerance_fraction, "TGT")
+    series_out, scaled_points = [], {}
     meas_by_obs = {m["obs_id"]: m for m in meas}
-    for s in series:
-        r = variability_test(s, cfg.temporal)
-        results.append(r)
+    for raw in series:
+        s, r, err, scale, reference = compare_field(raw, meas_by_obs, cfg.temporal, target_gaia_id)
+        scaled_points.update({p.obs_id: p for p in s.points})
         d = _series_summary(s, r, scale)
         d["comparability"] = series_comparability(s, meas_by_obs, err, cfg.temporal.wavelength_tolerance_fraction,
                                                   cfg.temporal.min_points_variability, cfg.temporal.min_epochs_variability)
-        if r.status == "COMPLETED" and r.dof and len(ctl_ratio) >= MIN_CONTROL_SERIES:
-            d["test"]["empirical_false_alarm_fraction"] = float(np.mean(ctl_ratio >= r.chi2 / r.dof))
-            d["test"]["n_control_series"] = int(len(ctl_ratio))
-        d["trend"] = _trend(s, scale)
+        if r.status == "COMPLETED" and r.dof:
+            d["test"]["control_comparison"] = reference
+        d["trend"] = _trend(s, scale * cfg.temporal.flux_systematic_fraction)
         series_out.append(d)
-    # Invalid comparisons never produce change significance: only series whose comparison record allows it enter the verdict.
-    completed = [d for d in series_out if d["test"]["status"] == "COMPLETED" and d["comparability"]["change_significance_allowed"]]
+    completed = [d for d in series_out if d["test"].get("control_comparison") and d["comparability"]["change_significance_allowed"]]
+    for d in completed:
+        rank_reference(d["test"], len(completed))
+    tgt_scaled = [scaled_points.get(p.obs_id, p) for p in pts]
     # Cross-epoch spectral comparison (bands matched by wavelength, never by time alone).
     by_epoch: dict[int, list[SeriesPoint]] = defaultdict(list)
     for p in tgt_scaled:
@@ -227,42 +213,42 @@ def analyse_variability(measurements: list[dict], cfg: EngineConfig, *, extra_ca
         caveats.append(f"mixed pipeline versions {versions}: calibration differences can mimic variability")
     if len({p.detector for p in pts if p.usable}) <= 1 and pts:
         caveats.append("single detector in the usable measurements (no cross-detector calibration check)")
-    if err["status"] != "COMPLETED":
-        caveats.append(f"field error scale not estimated ({err.get('reason')}); formal flux errors used")
-    # Comparison-record limitations of the series that enter the verdict are caveats too (1.3.0); dimensions already stated above are not repeated.
-    stated = {"processing_versions", "noise_model", "blending"}
     for d in completed:
-        extra = [x for x in d["comparability"]["limitations"] if x not in stated]
+        test = d["test"]
+        ref = test["control_comparison"]
+        if ref["error_model"]["status"] != "COMPLETED":
+            caveats.append(f"{d['series_id']} uses formal errors. {ref['error_model']['reason']} for the field scale.")
+        extra = [x for x in d["comparability"]["limitations"] if x not in {"processing_versions", "noise_model", "blending"}]
         if extra:
             caveats.append(f"series {d['series_id']} is comparable only with limitations: {', '.join(extra)} (see its comparison record)")
-    sig = [d["test"]["sigma_equivalent"] for d in completed if d["test"].get("sigma_equivalent") is not None]
-    # A series survives only a control comparison that was actually made: with fewer than MIN_CONTROL_SERIES completed control series the
-    # empirical false-alarm fraction is not computed, and an absent test is never counted as a passed one (fixed in 1.1.0; see DECISIONS D-006).
-    survive = [d for d in completed if (d["test"].get("sigma_equivalent") or 0) >= DETECT_SIGMA
-               and d["test"].get("empirical_false_alarm_fraction") is not None and d["test"]["empirical_false_alarm_fraction"] <= FALSE_ALARM_LIMIT]
-    no_reference = [d for d in completed if (d["test"].get("sigma_equivalent") or 0) >= DETECT_SIGMA and d["test"].get("empirical_false_alarm_fraction") is None]
+        if (test.get("sigma_equivalent") or 0) >= DETECT_SIGMA and (test.get("leave_one_out_sigma") or 0) < MIN_SNR:
+            caveats.append(f"{d['series_id']} falls below 3σ without its largest residual. Inspect that exposure for an isolated event or artefact.")
+    significant = [d for d in completed if (d["test"].get("sigma_equivalent") or 0) >= DETECT_SIGMA]
+    survive = [d for d in significant if d["test"]["control_comparison"]["status"] == "PASSES_RANK"]
+    best = max(survive or completed, key=lambda d: d["test"].get("sigma_equivalent") or 0, default=None)
+    reference = best["test"]["control_comparison"] if best else {}
     if not completed:
         verdict, why = "NOT_ASSESSABLE", "no comparable series has at least the minimum points and epochs"
-    elif survive and not caveats:
-        verdict, why = "VARIABILITY_DETECTED", "a series exceeds the significance threshold and the control false-alarm limit"
     elif survive:
-        verdict, why = "VARIABILITY_DETECTED_WITH_CAVEATS", "a series survives the control comparison but caveats remain"
-    elif no_reference:
-        verdict, why = ("SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS",
-                        f"formal significance only: fewer than {MIN_CONTROL_SERIES} completed control series ({int(len(ctl_ratio))}), so the control-star "
-                        "false-alarm reference could not be computed and field systematics cannot be excluded")
-    elif sig and max(sig) >= DETECT_SIGMA:
-        verdict, why = "SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS", "formal significance is not supported by the control-star reference"
+        verdict = "VARIABILITY_DETECTED_WITH_CAVEATS" if caveats else "VARIABILITY_DETECTED"
+        why = f"{best['series_id']} passed the formal threshold and matched-star check. " + reference["reason"]
+    elif significant:
+        verdict = "SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS"
+        why = f"{best['series_id']} passed the formal threshold. " + reference["reason"]
     else:
         verdict, why = "NO_SIGNIFICANT_VARIABILITY", "no completed series exceeds the significance threshold"
     return {"method_id": "target_variability", "method_version": METHOD_VERSION, "status": "COMPLETED" if completed else "INSUFFICIENT_INPUTS",
-            "verdict": verdict, "verdict_reason": why, "thresholds": {"detect_sigma": DETECT_SIGMA, "false_alarm_limit": FALSE_ALARM_LIMIT, "min_snr": MIN_SNR},
+            "verdict": verdict, "verdict_reason": why, "verdict_series_id": best["series_id"] if best else None,
+            "thresholds": {"detect_sigma": DETECT_SIGMA, "reference_rank_limit": RANK_LIMIT, "min_snr": MIN_SNR},
             "n_images": len(measurements), "n_measured": len(meas), "n_points_usable": sum(p.usable for p in pts), "n_upper_limits": len(limits),
             "n_epochs": len(epochs), "epochs": [{"index": e.index, "mjd_start": e.mjd_start, "mjd_end": e.mjd_end, "n": e.n_observations} for e in epochs],
             "baseline_days": baseline, "series": series_out, "upper_limits": limits, "epoch_comparisons": comps, "spectrum": {
                 "coverage": spectrum.coverage, "band_means": spectrum.band_means, "slope": spectrum.slope, "notes": spectrum.notes},
-            "control_reference": {"error_model": err, "n_control_series_tested": len(ctl_results), "n_control_series_completed": int(len(ctl_ratio)),
-                                  "median_reduced_chi2": float(np.median(ctl_ratio)) if len(ctl_ratio) else None},
+            "control_reference": {"scope": "VERDICT_SERIES_ONLY", "error_model": reference.get("error_model", {}),
+                                  "n_control_series_completed": reference.get("matched_stars", 0),
+                                  "minimum_stars": reference.get("minimum_stars"), "status": reference.get("status"),
+                                  "reason": reference.get("reason"), "tests": len(completed),
+                                  "note": "The rank compares scatter in shared images. Different colours, brightness and shared noise can affect it."},
             "period_assessment": period_assessment(len(epochs), baseline, sum(p.usable for p in pts)),
             "caveats": caveats,
             "comparability_summary": {k: sum(1 for d in series_out if d["comparability"]["status"] == k)

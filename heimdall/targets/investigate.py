@@ -47,7 +47,7 @@ from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.1.0-provisional"
+TARGET_METHODS_VERSION = "targets-1.2.0-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 
@@ -361,7 +361,7 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     gq = astrometry.gaia_cone_with_fallback(gaia_svc, cen.ra_deg, cen.dec_deg, size * 0.75, 17.0)
     stars = gq.stars if gq.status == "COMPLETED" else []
     result["field_catalogue"] = {"service": gq.service, "status": gq.status, "reason": gq.reason, "from_cache": gq.from_cache, "n_stars": gq.n_stars, "g_max": 17.0, "attempts": getattr(gq, "attempts", [])}
-    controls = select_controls(stars, ref)
+    controls = select_controls(stars, ref, cutout=(cen.ra_deg, cen.dec_deg, size))
     result["controls_selected"] = [{"gaia_source_id": s.source_id, "g_mag": s.g_mag} for s in controls]
     # 5. calibration, retrieval, ingestion, measurement -----------------------------------------
     epsf: dict[int, Path] = {}
@@ -451,7 +451,8 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     # 7. analyses ------------------------------------------------------------------------------
     note("analysing")
     analyses = {"motion": analyse_motion(measurements, ref, config.association.registration_floor_arcsec),
-                "variability": analyse_variability(measurements, config)}
+                "variability": analyse_variability(measurements, config,
+                                                   target_gaia_id=ref.source_id if ref.catalogue == "Gaia DR3" else None)}
     result["analyses"] = analyses
     primary = analyses["motion"] if spec.category == MOVING else analyses["variability"]
     methods = [("motion", hypotheses.build_moving), ("variability", hypotheses.build_variable)]

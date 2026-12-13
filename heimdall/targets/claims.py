@@ -22,6 +22,7 @@ from ..pipeline.results import canonical_hash
 
 from .neighbours import gaia_only_blend_exclusion
 from .evidence_paths import evidence_paths
+from .control_series import rank_supported, verdict_series
 from .motion import legacy_coordinate_fit
 
 CLAIMS_SCHEMA = "heimdall.claims/1.0"
@@ -234,35 +235,43 @@ def _motion_claim(result: dict, m: dict, base: dict) -> dict:
 def _variability_claim(result: dict, v: dict, base: dict) -> dict:
     ctype, statement = VARIABILITY_CLAIMS.get(v.get("verdict"), ("INCONCLUSIVE", f"Unrecognised variability verdict {v.get('verdict')}."))
     completed = [s for s in v.get("series") or [] if (s.get("test") or {}).get("status") == "COMPLETED"]
-    best = max(completed, key=lambda s: s["test"].get("sigma_equivalent") or 0, default=None)
+    best = verdict_series(v)
     values = []
     if best is not None:
         t = best["test"]
-        values.append({"name": "strongest_series_departure_from_constant", "series_id": best["series_id"], "value": t.get("sigma_equivalent"),
-                       "unit": "sigma (formal)", "chi2": t.get("chi2"), "dof": t.get("dof"), "empirical_false_alarm_fraction": t.get("empirical_false_alarm_fraction"),
+        match = t.get("control_comparison") or {}
+        values.append({"name": "verdict_series_departure_from_constant", "series_id": best["series_id"], "value": t.get("sigma_equivalent"),
+                       "unit": "sigma (formal)", "chi2": t.get("chi2"), "dof": t.get("dof"),
+                       "matched_stars": match.get("matched_stars"), "adjusted_rank": match.get("adjusted_rank"),
                        "wavelength_um": best.get("wavelength_um"), "n_points": best.get("n_points"), "origin": "MEASURED",
                        "comparability": (best.get("comparability") or {}).get("status"),
                        "comparability_limitations": (best.get("comparability") or {}).get("limitations")})
-    ref = (v.get("control_reference") or {})
-    n_ctl = ref.get("n_control_series_completed") or 0
-    comp_ok = ctype not in ("DETECTION", "CONSISTENT_WITH") or (best is not None and best["test"].get("empirical_false_alarm_fraction") is not None
-                                                               and (best.get("comparability") or {}).get("status", "COMPARABLE") != "NOT_COMPARABLE")
-    comp = (comp_ok, f"{n_ctl} completed control series; empirical false-alarm fraction "
-            + ("computed" if best is not None and best["test"].get("empirical_false_alarm_fraction") is not None else "not computed"))
+    ref = v.get("control_reference") or {}
+    source = result.get("reference") or {}
+    target_id = source.get("source_id") if source.get("catalogue") == "Gaia DR3" else None
+    positive = ctype in ("DETECTION", "CONSISTENT_WITH")
+    comp_ok = not positive or rank_supported(v, best, target_id)
+    detail = ref.get("reason") or "No matched-star comparison at this cadence and band was recorded."
+    if not comp_ok:
+        detail = "The saved evidence lacks a passing rank from distinct stars on the same exposures and band."
+        statement = "The recorded brightness change needs a new comparison with stars in the same images."
+    comp = (comp_ok, detail)
+    # Include every tested series in provenance, since the number tested affects the rank.
+    used = list(dict.fromkeys(p.get("obs_id") for s in completed for p in s.get("points") or []))
     claim = base | {"analysis": "variability", "claim_type": ctype, "statement": statement, "values": values,
                     "method": {"id": v.get("method_id"), "version": v.get("method_version")},
                     "evidence_refs": ["analyses.variability", "analyses.variability.series", "analyses.variability.control_reference",
                                       "analyses.variability.light_curve"],
-                    "observations_used": [p.get("obs_id") for p in v.get("light_curve") or [] if p.get("usable")],
-                    "n_usable": v.get("n_points_usable"), "baseline_days": v.get("baseline_days"),
+                    "observations_used": used, "series_observations": [p.get("obs_id") for p in (best or {}).get("points") or []],
+                    "n_usable": len(used), "baseline_days": v.get("baseline_days"),
                     "assumptions": ["points are compared only within comparable series (detector, release, wavelength within tolerance)",
                                     "no period is fitted"], "caveats": v.get("caveats") or [], "reasons": [v.get("verdict_reason")],
                     "does_not_establish": ["a period or variability class", "that the source is constant (a non-detection is sensitivity-limited)"
                                            if ctype == "NON_DETECTION" else "a physical cause of any flux change"]}
-    unc_ok = all(s["test"].get("chi2") is not None and math.isfinite(s["test"]["chi2"]) for s in completed) and (bool(completed) or ctype not in ASSERTIVE)
+    unc_ok = all(s["test"].get("chi2") is not None and math.isfinite(s["test"]["chi2"]) for s in completed) and (bool(used) or ctype not in ASSERTIVE)
     dep_ok, dep_detail = _evidence_check(result, "targets.variability", ctype)
     checks = _gate(result, v, ctype, uncertainty_ok=unc_ok, comparability=comp, analysis_name="variability", used=claim["observations_used"],
-                   dependency=(dep_ok, dep_detail + "; one claim from the strongest series, other series not added as independent confirmations"))
+                   dependency=(dep_ok, dep_detail + ". The series are tested separately and share a field."))
     return _finalise(claim, checks)
 
 

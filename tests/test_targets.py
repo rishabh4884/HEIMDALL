@@ -379,7 +379,7 @@ class VariabilityTests(unittest.TestCase):
     cfg = EngineConfig()
 
     def test_positive_control_variable_flux_is_detected(self):
-        out = analyse_variability(series_measurements([2000, 3500, 2000, 3600, 2100], n_controls=12), self.cfg)
+        out = analyse_variability(series_measurements([2000, 3500, 2000, 3600, 2100], n_controls=24), self.cfg)
         self.assertIn(out["verdict"], ("VARIABILITY_DETECTED", "VARIABILITY_DETECTED_WITH_CAVEATS"))
         best = max(s["test"]["sigma_equivalent"] or 0 for s in out["series"] if s["test"]["status"] == "COMPLETED")
         self.assertGreater(best, 5.0)
@@ -902,7 +902,7 @@ class ClaimTests(unittest.TestCase):
 
     def doc(self, **over):
         cfg = EngineConfig()
-        ms = series_measurements([2000, 3500, 2000, 3600, 2100], n_controls=12)
+        ms = series_measurements([2000, 3500, 2000, 3600, 2100], n_controls=24)
         var = analyse_variability(ms, cfg)
         d = {"investigation_id": "tinv:NASA-04:0000cccc", "target": {"target_id": "NASA-04", "category": "VARIABLE_STAR"}, "data_origin": "REAL",
              "status": {"execution": "COMPLETED"}, "measurements": ms, "analyses": {"variability": var},

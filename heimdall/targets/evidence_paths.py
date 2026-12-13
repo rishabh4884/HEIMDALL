@@ -45,9 +45,11 @@ def evidence_paths(result: dict) -> list[dict]:
         add("catalogue", "Field-star check missing", "The Gaia field query did not return a usable catalogue.",
             "Registration and contamination remain uncertain. Check the catalogue response before attributing changes to the target.",
             "reference", "Inspect the field query")
-    if var.get("verdict") == "SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS":
-        n = (var.get("control_reference") or {}).get("n_control_series_completed")
-        detail = f" Only {n} comparison series completed." if isinstance(n, int) and n < 5 else ""
+    ref = var.get("control_reference") or {}
+    if var.get("verdict") == "SIGNIFICANT_BUT_NOT_DISTINGUISHABLE_FROM_FIELD_SYSTEMATICS" or (
+            str(var.get("verdict")).startswith("VARIABILITY_DETECTED") and ref.get("status") != "PASSES_RANK"):
+        n = ref.get("n_control_series_completed")
+        detail = " " + ref["reason"] if ref.get("reason") else (f" Only {n} comparison series completed." if isinstance(n, int) and n < 5 else "")
         add("systematics", "Check the field before attributing the change",
             "A brightness change passed the formal threshold. Calibration or nearby light could still explain it." + detail,
             "Compare the affected visits with field stars and check the image fit at the same wavelength.",

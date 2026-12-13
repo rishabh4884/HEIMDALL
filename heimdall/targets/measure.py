@@ -17,21 +17,25 @@ is not deblended from neighbours (a neighbour inside the PSF stamp lowers the ce
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from ..context.gaia import Star
 from ..engine.config import EngineConfig
 from ..engine.detection import (ForcedMeasurement, ImageAnalysis, _record, fit_psf, forced_photometry, prepare)
-from ..engine.skygeom import angular_separation_deg, offsets_arcsec
+from ..engine.skygeom import angular_separation_deg, offsets_arcsec, unit_vector
 from ..engine.stats import mad_std
 from ..ingest.spherex import SpectralImage
 from .astrometry import ReferenceAstrometry
+from .control_series import finite, gaia_id
 
 CONTROL_G_RANGE = (11.0, 16.5)
 CONTROL_ISOLATION_ARCSEC = 30.0
 CONTROL_MIN_SNR = 15.0
+MAX_CONTROL_STARS = 64
 MIN_CONTROLS_FOR_REGISTRATION = 3
 SATURATION_FLAGS = ("NONLINEAR", "OVERFLOW", "BLOOM", "SNOWBALL", "HALO", "SATELLITE_HALO", "PERSIST", "SUR_ERROR")
 
@@ -44,26 +48,33 @@ def reference_from_star(s: Star, target_id: str = "CONTROL") -> ReferenceAstrome
         parallax_err_mas=s.parallax_error, magnitudes={"G": s.g_mag})
 
 
-def select_controls(stars: list[Star], target: ReferenceAstrometry, max_controls: int = 12) -> list[Star]:
+def select_controls(stars: list[Star], target: ReferenceAstrometry, max_controls: int = MAX_CONTROL_STARS,
+                    *, cutout=None) -> list[Star]:
     """Isolated, moderately bright Gaia stars: bright enough for a precise centroid, faint enough to be unsaturated."""
     lo, hi = CONTROL_G_RANGE
+    valid = [s for s in stars if finite(s.ra) and finite(s.dec) and abs(s.dec) <= 90 and finite(s.g_mag)]
+    if not valid:
+        return []
+    counts = Counter(gaia_id(s.source_id) for s in stars)
+    vectors = unit_vector([s.ra for s in valid], [s.dec for s in valid])
+    tree = cKDTree(vectors)
+    radius = 2 * math.sin(math.radians(CONTROL_ISOLATION_ARCSEC / 3600.) / 2)
+    target_id = gaia_id(target.source_id) if target.catalogue == "Gaia DR3" else ""
     out = []
-    for s in stars:
-        if s.g_mag is None or not (lo <= s.g_mag <= hi) or s.pmra is None or s.pmdec is None:
+    for i, s in enumerate(valid):
+        sid = gaia_id(s.source_id)
+        if not sid or sid == target_id or counts[sid] != 1:
+            continue
+        if not (lo <= s.g_mag <= hi) or not finite(s.pmra) or not finite(s.pmdec):
             continue
         if target.resolved and float(angular_separation_deg(s.ra, s.dec, target.ra_deg, target.dec_deg)) * 3600.0 < 20.0:
             continue
-        iso = True
-        for o in stars:
-            if o is s or o.g_mag is None or o.g_mag > s.g_mag + 3.0:
-                continue
-            if float(angular_separation_deg(s.ra, s.dec, o.ra, o.dec)) * 3600.0 < CONTROL_ISOLATION_ARCSEC:
-                iso = False
-                break
-        if iso:
-            out.append(s)
-    out.sort(key=lambda s: s.g_mag)
-    return out[:max_controls]
+        if any(i != j and valid[j].g_mag <= s.g_mag + 3. for j in tree.query_ball_point(vectors[i], radius)):
+            continue
+        # Prefer the inscribed circle, which stays in frame under image rotation.
+        outer = cutout and float(angular_separation_deg(s.ra, s.dec, *cutout[:2])) > cutout[2] / 2.
+        out.append((bool(outer), s.g_mag, sid, s))
+    return [row[-1] for row in sorted(out)[:max_controls]]
 
 
 @dataclass
@@ -226,6 +237,8 @@ def measure_image(img: SpectralImage, target: ReferenceAstrometry, controls: lis
     for s in controls:
         cref = reference_from_star(s)
         ce = cref.at_mjd(meta.mjd_avg)
+        if float(angular_separation_deg(ce.ra_deg, ce.dec_deg, ex.ra_deg, ex.dec_deg)) * 3600. < 20.:
+            continue
         cf = forced_photometry(an, ce.ra_deg, ce.dec_deg, cfg)
         if cf.status == "MEASURED" and cf.snr is not None and cf.snr >= 3.0 and not any(f in SATURATION_FLAGS for f in cf.peak_flags + cf.footprint_warning_flags):
             control_fluxes.append({"gaia_source_id": s.source_id, "g_mag": s.g_mag, "flux_ujy": cf.flux_ujy, "flux_sigma_ujy": cf.flux_sigma_ujy,

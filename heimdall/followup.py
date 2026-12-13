@@ -39,7 +39,8 @@ def _open(result):
 def propose(result: dict, service=None) -> list[dict]:
     """Provide concrete alternative tests. A plan is conditional on the inventory at the time of the recorded run."""
     from .targets.investigate import DEFAULT_DETECTORS
-    from .targets.variability import MIN_CONTROL_SERIES
+    from .targets.control_series import MIN_CONTROL_SERIES
+    from .targets.measure import MAX_CONTROL_STARS
     target = result.get("target") or {}
     opts = result.get("options") or {}
     selection = result.get("selection") or {}
@@ -118,16 +119,20 @@ def propose(result: dict, service=None) -> list[dict]:
             predictions,
             blocked=None if others else "All six detectors were already in the search. Inspect the usable subset or check an independent survey.")
     ctl = ref.get("n_control_series_completed") or 0
-    if var and ctl < MIN_CONTROL_SERIES and not saturated:
+    minimum = ref.get("minimum_stars") or MIN_CONTROL_SERIES
+    if var and ctl < minimum and not saturated:
         size = (result.get("cutout") or {}).get("size_deg") or opts.get("cutout_size_deg") or target.get("cutout_size_deg") or .1
         wider = min(.3, round(size * 1.5, 6))
         add("more_control_stars", f"Expand the comparison field to {wider:g}°", {"cutout_size_deg": wider},
-            f"{ctl} completed comparison series. A larger cutout can bring other isolated stars into the sample. "
-            "The selection is capped and matching visits are still required.",
+            (f"{ctl} of at least {minimum} matched stars for the selected series. " if ref.get("minimum_stars") else
+             f"{ctl} completed comparison series. ") +
+            f"A wider cutout may include more isolated stars. Up to {MAX_CONTROL_STARS} can be tested on the same visits and band.",
             {"calibration_artifact": "Several comparison stars show the same change.",
              "intrinsic_variability": "The target departs from the scatter of the field stars."},
             low=not var.get("n_points_usable") or (result.get("field_catalogue") or {}).get("status") == "FAILED",
-            blocked="Already at the 0.30° analysis width." if wider <= size else None, size_factor=(wider / size) ** 2)
+            blocked=("The number of bands tested requires more stars than the field limit. Check an independent time series."
+                     if minimum > MAX_CONTROL_STARS else "Already at the 0.30° analysis width." if wider <= size else None),
+            size_factor=(wider / size) ** 2)
     if (result.get("discovery") or {}).get("outcome") == "NO_OBSERVATIONS" and (others or opts.get("mjd_start") or opts.get("mjd_end")):
         add("relax_filters", "Check all detectors and dates", {"detectors": list(range(1, 7)), "mjd_start": None, "mjd_end": None},
             "The filtered inventory contained no exposures. Test whether the filters explain that gap.",

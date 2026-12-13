@@ -34,11 +34,11 @@ The five targets are configuration (`targets/registry.py`), not code paths: a co
    angular velocity, measurability (expected displacement / its uncertainty), and a leave-one-out control-star null test whose pull scatter inflates
    the target's errors. Verdicts: `MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE`, `…_INCONSISTENT_…`, `NO_SIGNIFICANT_MOTION`,
    `NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED`, `MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS`, `NOT_ASSESSABLE`.
-7. **Variability** (`variability.py`) for variable targets: forced flux grouped into *comparable series* (detector, release, wavelength within half a
-   bandwidth); constant-flux χ² per series; field error scale and an empirical false-alarm fraction from the same test applied to Gaia control stars;
-   censored 3σ upper limits; straight-line trend (≥ 3 epochs); cross-epoch spectral comparison at matched wavelengths; wavelength-dependent
-   amplitude table; caveats (saturation, neighbours, mixed pipeline versions, single detector). **No period is ever fitted**
-   (`period_assessment` explains the sampling requirement).
+7. **Variability** (`variability.py`) groups forced flux by detector, release and wavelength within half of the narrowest
+   bandwidth. Each series has its own constant-flux χ², matched-star scatter check, 3σ censoring and straight-line trend
+   (≥ 3 epochs). Spectral comparisons require matched wavelengths. The record includes amplitude, saturation, neighbours
+   and calibration caveats. The SPHEREx analysis reports sampling limits for periods. The separate
+   [Gaia optical history](OPTICAL_HISTORY.md) can test for longer cycles in eligible optical data.
 8. **Blind pipeline**: the ordinary HEIMDALL pipeline (`InvestigationRequest.obs_ids` — new field) runs on the *same exposures* without knowing the
    target; the result reports whether it independently detected something at the expected position (one pixel + 3σ), with its run id.
 9. **Context**: CatWISE2020 neighbour (cross-catalogue astrometry and W1/W2 → implied AB flux → implied SNR near the band; order-of-magnitude only),
@@ -69,3 +69,30 @@ python3 -m heimdall target run NASA-01              # full investigation (networ
 python3 -m heimdall target run --ra 150.78 --dec 3.35 --category VARIABLE_STAR   # any coordinate
 python3 -m heimdall target matrix --write docs/NASA_TARGET_MATRIX.md
 ```
+
+## How the field check works
+
+From `target_variability@1.4.0-provisional` each completed band gets a separate field comparison.
+
+1. Select up to 64 isolated Gaia stars, favouring stars inside the inscribed circle of the cutout. Exclude the target ID,
+   neighbours within 20″ of the target at the catalogue or image epoch, duplicate IDs and close stellar pairs.
+   The isolation test uses a spherical index and the same 30″ and three-magnitude cuts across the sky.
+2. Require one usable measurement of each comparison star on **every exposure** in the target series. Require S/N ≥ 3,
+   the same detector and release, and wavelengths within the tolerance at both locations in each frame.
+   The comparison star must also stay in a single comparable band over the series. Each star contributes once.
+3. With ten or more matched series of at least two degrees of freedom, estimate the scatter scale with
+   `photometric_error_model`. Apply the same factor (floor 1) once to the target and controls, including any configured
+   systematic term. Fit the straight-line trend with those same uncertainties. Otherwise use formal errors and record the limitation.
+4. Let `n` count matched stars, `k` count those with reduced χ² at least as large as the target, and `m` count all bands tested.
+   The descriptive rank is `(k + 1) / (n + 1)`. Multiply by `m` and cap at 1. This requires at least 19 stars for one band,
+   39 for two, or 59 for three, even with no exceedances. Four or more tests exceed the current star limit.
+   A formal ≥5σ departure also needs an adjusted rank ≤0.05 to pass. Missing controls leave the interpretation open.
+   For older readers `empirical_false_alarm_fraction` retains the raw `k/n` when at least five stars are present.
+5. The verdict, hypotheses, and claim use the same qualifying series. Provenance includes every tested band.
+   An older positive result with only a pooled fraction is held for a new comparison when the claim is read.
+   Existing saved versions remain immutable.
+
+This rank is a conservative screening rule. Shared images, differences in colour and brightness, and measurement
+selection can break exchangeability. No probability of intrinsic variability or calibrated false-positive rate is implied.
+When the field is sparse, a wider image may bring additional comparisons into the sample. A separate visit history
+from another survey can address a different part of the question, provided the source identity is secure.

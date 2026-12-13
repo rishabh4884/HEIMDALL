@@ -19,6 +19,7 @@ from __future__ import annotations
 from ..pipeline.results import canonical_hash
 from .astrometry import ReferenceAstrometry
 from .neighbours import GAIA_STAMP_TEST
+from .control_series import verdict_series
 
 
 def _id(prefix: str, *parts) -> str:
@@ -157,22 +158,20 @@ def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict, 
     ev = Evidence(target)
     ids: dict[str, str] = {}
     v = var.get("verdict")
-    best = None
-    for s in var.get("series", []):
-        t = s["test"]
-        if t["status"] == "COMPLETED" and (best is None or (t["sigma_equivalent"] or 0) > (best["test"]["sigma_equivalent"] or 0)):
-            best = s
+    best = verdict_series(var)
+    ref_check = (best or {}).get("test", {}).get("control_comparison") or {}
     if best:
         t = best["test"]
-        ids["var"] = ev.add("most_significant_series", f"Series {best['series_id']} (detector {best['detector']}, {best['wavelength_um']:.3f} um, {best['n_points']} points, "
-                            f"{best['n_epochs']} epochs): constant-flux chi2 {t['chi2']:.1f}/{t['dof']}, {t['sigma_equivalent']:.1f} sigma-equivalent after the field error scale.",
-                            value=t["sigma_equivalent"], unit="sigma", group="forced_photometry", direction="variable", source="targets.variability")
-        if t.get("empirical_false_alarm_fraction") is not None:
-            ids["fa"] = ev.add("control_false_alarm", f"{t['empirical_false_alarm_fraction']:.2f} of {t['n_control_series']} Gaia control-star series have a reduced chi2 at least this large.",
-                               value=t["empirical_false_alarm_fraction"], group="controls", direction="constant" if t["empirical_false_alarm_fraction"] > 0.05 else "variable")
+        ids["var"] = ev.add("verdict_series", f"Series {best['series_id']} (detector {best['detector']}, {best['wavelength_um']:.3f} µm, {best['n_points']} points, "
+                            f"{best['n_epochs']} epochs) has constant-flux χ² {t['chi2']:.1f}/{t['dof']}, equivalent to {t['sigma_equivalent']:.1f}σ formally.",
+                            value=t["sigma_equivalent"], unit="sigma", group="forced_photometry",
+                            direction="neutral" if v == "NO_SIGNIFICANT_VARIABILITY" else "variable", source="targets.variability")
+        if ref_check:
+            ids["fa"] = ev.add("matched_field_rank", ref_check["reason"], value=ref_check["adjusted_rank"],
+                               group="controls", direction="variable" if ref_check["status"] == "PASSES_RANK" and v.startswith("VARIABILITY_DETECTED") else "neutral")
     cr = var.get("control_reference", {}).get("error_model", {})
     if cr.get("status") == "COMPLETED":
-        ids["scale"] = ev.add("field_error_scale", f"Control-star ensemble implies the formal flux errors are underestimated by x{cr['scale']:.2f}.", value=cr["scale"], group="controls")
+        ids["scale"] = ev.add("field_error_scale", f"Matched stars imply an error scale of {cr['scale']:.2f}. Applied ×{max(1., cr['scale']):.2f}.", value=cr["scale"], group="controls")
     if var.get("caveats"):
         ids["caveats"] = ev.add("caveats", "; ".join(var["caveats"]), origin="INFERRED", group="quality")
     detected = v in ("VARIABILITY_DETECTED", "VARIABILITY_DETECTED_WITH_CAVEATS")
@@ -188,14 +187,14 @@ def build_variable(target: str, ref: ReferenceAstrometry, var: dict, ctx: dict, 
     hyps.append(_hyp(target, "intrinsic_variability", "Intrinsic variability of the source",
                      "SUPPORTED" if v == "VARIABILITY_DETECTED" else ("CONSISTENT" if detected else ("CANNOT_EXCLUDE" if v.startswith("SIGNIFICANT") else "DISFAVOURED")),
                      var.get("verdict_reason", ""), support=[ids[k] for k in ("var", "fa") if k in ids] if detected else [],
-                     contra=[ids[k] for k in ("var", "fa") if k in ids] if v == "NO_SIGNIFICANT_VARIABILITY" else [],
-                     tests_run=["constant-flux chi2 per comparable series", "control-star false-alarm comparison", "straight-line trend", "cross-epoch spectral comparison"],
+                     contra=[ids["var"]] if v == "NO_SIGNIFICANT_VARIABILITY" and "var" in ids else [],
+                     tests_run=["constant-flux chi2 per comparable series", "matched-star scatter rank", "straight-line trend", "cross-epoch spectral comparison"],
                      tests_unavailable=[("period search", var["period_assessment"]["reason"])], assumptions=["forced PSF photometry at the reference position is unbiased"],
                      limitations=["few epochs; wavelength sampling varies by exposure"], next_step="Add epochs at matched wavelengths; compare with an independent photometric monitor."))
-    art_status = "CANNOT_EXCLUDE" if (var.get("caveats") or v.startswith("SIGNIFICANT")) else "DISFAVOURED"
+    art_status = "DISFAVOURED" if detected and not var.get("caveats") else "CANNOT_EXCLUDE"
     hyps.append(_hyp(target, "calibration_artifact", "Calibration, pipeline-version or bandpass differences mimic variability", art_status,
-                     "Caveats remain: " + "; ".join(var["caveats"]) if var.get("caveats") else "Series are matched in detector, release and wavelength and the control stars do not show comparable scatter.",
-                     support=[ids["caveats"]] if "caveats" in ids else [], contra=[ids["fa"]] if "fa" in ids and not var.get("caveats") else [],
+                     "Caveats remain: " + "; ".join(var["caveats"]) if var.get("caveats") else var.get("verdict_reason", ""),
+                     support=[ids["caveats"]] if "caveats" in ids else [], contra=[ids["fa"]] if "fa" in ids and art_status == "DISFAVOURED" else [],
                      tests_run=["comparable-series construction", "control-star ensemble"], tests_unavailable=[("absolute calibration comparison across releases", "not modelled")]))
     hyps.append(_hyp(target, "blend_contamination", "Variability of a blended or contaminating neighbour", "CANNOT_EXCLUDE",
                      ctx.get("blend_statement") or "The available measurements leave blending unresolved.", **_blend_tests(ctx)))
