@@ -148,8 +148,10 @@ export function samplingView(doc) {
   const s = doc.selection, coverage = doc.coverage;
   if (!s || !finite(s.n_selected) || !finite(s.n_available)) return "";
   const groups = list(s.groups);
+  const pre=s.footprint_check;
   const counts = `${s.n_available} listed · ${s.n_selected} selected` +
-    (finite(coverage?.n_measured) ? ` · ${coverage.n_measured} measured` : "");
+    (finite(coverage?.n_measured) ? ` · ${coverage.n_measured} measured` : "") +
+    (pre?.n_outside ? ` · ${pre.n_outside} likely outside the image` : "");
   const excluded = [s.n_duplicate_ids && `${s.n_duplicate_ids} duplicate ${s.n_duplicate_ids === 1 ? "entry" : "entries"}`,
     s.n_missing_time && `${s.n_missing_time} ${s.n_missing_time === 1 ? "entry" : "entries"} without dates`].filter(Boolean);
   const byEpoch = new Map();
@@ -167,8 +169,15 @@ export function samplingView(doc) {
       entries.map(e => `D${h(e.detector)} · ${list(e.obs_ids).length}/${e.n_available}`).join("<br>"),
       `<meter min="0" max="${total}" value="${ids.length}" aria-label="Selected fraction"></meter> ${ids.length}/${total}`];
   });
-  const info = para(s.rule) + (excluded.length ? para(`Skipped ${excluded.join(" and ")}.`) : "") +
-    (rows.length ? table(["Start MJD","Selected / listed","Epoch total"], rows) : "") +
+  const selected=new Set(list(s.priority_order));
+  const footprint=pre ? para(`Image coverage at the predicted position · ${pre.n_interior} inside, ${pre.n_edge} near an edge, ${pre.n_outside} outside and ${pre.n_unknown} unknown. ${pre.n_selected_edge} edge image${pre.n_selected_edge === 1 ? "" : "s"} selected.`)+
+    (list(pre.exceptions).length ? details("Which images are near or beyond an edge",para(pre.interpretation)+
+      table(["Observation","Margin (″)","Allowance (″)","Selection"],pre.exceptions.map(r=>[
+        h(r.obs_id),number(r.margin_arcsec,2),number(r.guard_arcsec,2),
+        selected.has(r.obs_id)?"Selected":r.status==="OUTSIDE"?"Likely miss":"Edge fallback"
+      ]))) : "") : "";
+  const info = footprint + para(s.rule) + (excluded.length ? para(`Skipped ${excluded.join(" and ")}.`) : "") +
+    (rows.length ? table(["Start MJD","Selected / eligible","Epoch total"], rows) : "") +
     (list(s.priority_order).length ? details("Selection order", stack(s.priority_order.map((id,i) => {
       const row = recorded.get(id), name = `${i+1} · ${id}`;
       return row ? obsAction(id, name, row.status ? label(row.status) : "Product only") : para(`${name} · Unavailable`);

@@ -6,6 +6,7 @@ Keep these separate from admissible claims. A suggested comparison is never evid
 from __future__ import annotations
 
 from .neighbours import assess_neighbours
+from .coverage import eligible_count
 
 
 def evidence_paths(result: dict) -> list[dict]:
@@ -125,9 +126,9 @@ def evidence_paths(result: dict) -> list[dict]:
             f"{selection['n_missing_time']} archive rows lack a usable time.",
             "Check the discovery metadata. Dated exposures are needed to place a moving target or compare visits.",
             "provenance", "Inspect the selection record")
-    exhausted = selection.get("n_selected") is not None and selection.get("n_timed_unique", selection.get("n_available")) == selection.get("n_selected")
+    exhausted = selection.get("n_selected") is not None and eligible_count(selection) == selection.get("n_selected")
     if (not measured or exhausted) and not local:
-        add("coverage", "Check the wider sky" if not measured else "All indexed exposures selected",
+        add("coverage", "Check the wider sky" if not measured else "All eligible indexed exposures selected",
             "There are no measured images here." if not measured else "Raising the image cap alone cannot add observations in this selection.",
             "Inspect the surrounding coverage and detector filters.", "coverage", "Open a coverage search")
     if not paths and measured:

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from ..data_access.irsa_spherex import _release_rank
+from ..engine.footprints import footprint_intersects_cone, parse_polygon
 from ..engine.skygeom import angular_separation_deg
 from .db import ServiceDB
 from .schemas import CURRENT_COLLECTIONS, SCOPE_CURRENT, SCOPE_SYNTHETIC, RegionSpec
@@ -24,43 +25,6 @@ def now_iso(dt: datetime | None = None) -> str:
 
 def sep_deg(ra1: float, dec1: float, ra2: float, dec2: float) -> float:
     return float(angular_separation_deg(ra1, dec1, ra2, dec2))
-
-
-def parse_polygon(text: str | None) -> list[tuple[float, float]]:
-    """'POLYGON ICRS ra dec ra dec ...' -> vertices; [] if absent or unparseable (then membership is decided by the sync only)."""
-    if not text:
-        return []
-    parts = text.replace(",", " ").split()
-    try:
-        nums = [float(p) for p in parts[2:]] if parts and parts[0].upper() == "POLYGON" and parts[1].isalpha() else [float(p) for p in parts[1:]]
-    except ValueError:
-        return []
-    return list(zip(nums[0::2], nums[1::2])) if len(nums) >= 6 and len(nums) % 2 == 0 else []
-
-
-def footprint_intersects_cone(poly: list[tuple[float, float]], ra: float, dec: float, radius: float) -> bool:
-    """Planar (tangent-plane) test: the cone centre lies inside the polygon, or a vertex/edge comes within the radius."""
-    if not poly:
-        return True
-    cosd = math.cos(math.radians(dec))
-
-    def xy(r, d):
-        dr = (r - ra + 180.0) % 360.0 - 180.0
-        return dr * cosd, d - dec
-
-    pts = [xy(r, d) for r, d in poly]
-    inside = False
-    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
-        if (y1 > 0) != (y2 > 0) and x1 + (0 - y1) * (x2 - x1) / (y2 - y1) > 0:
-            inside = not inside
-    if inside:
-        return True
-    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
-        dx, dy = x2 - x1, y2 - y1
-        t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, -(x1 * dx + y1 * dy) / (dx * dx + dy * dy)))
-        if math.hypot(x1 + t * dx, y1 + t * dy) <= radius:
-            return True
-    return False
 
 
 @dataclass

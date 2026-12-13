@@ -24,3 +24,16 @@ test("pre-allocation results have no invented selection or order", () => {
   assert.equal(samplingView({}), "");
   assert.doesNotMatch(samplingView({selection:{n_available: 20,n_selected: 8}}), /Selection order|measured|undefined/);
 });
+
+test("coverage differentiates predicted misses, edge fallbacks and actual measurement counts",()=>{
+  const page=samplingView({selection:{n_available:4,n_selected:2,priority_order:["centre","edge"],
+    footprint_check:{n_interior:1,n_edge:1,n_outside:1,n_unknown:1,n_selected_edge:1,exceptions:[
+      {obs_id:"edge",margin_arcsec:15,guard_arcsec:40,status:"EDGE"},
+      {obs_id:"<outside>",margin_arcsec:-174,guard_arcsec:40,status:"OUTSIDE"}
+    ]}},coverage:{n_measured:1}});
+  assert.match(page,/1 measured · 1 likely outside/);
+  assert.match(page,/1 edge image selected/);
+  assert.match(page,/&lt;outside&gt;/);
+  assert.match(page,/-174/);
+  assert.doesNotMatch(page,/NaN|undefined|<outside>/);
+});

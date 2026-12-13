@@ -129,7 +129,8 @@ def advance(service: DataService, spec: TargetSpec, opts: TargetOptions, *, sett
         if opts.mjd_end is not None:
             f["mjd_end"] = repr(float(opts.mjd_end))
         disc = src.discover(DiscoveryQuery(region=SkyRegion(ra_deg=region.ra_deg, dec_deg=region.dec_deg, radius_deg=INDEX_RADIUS_DEG), filters=f))
-        selected, _ = select_observations(list(disc.observations), opts.max_observations, config.temporal.epoch_gap_days)
+        selected, _ = select_observations(list(disc.observations), opts.max_observations, config.temporal.epoch_gap_days,
+                                          reference=ref)
         if selected:
             from ..ingest.spherex import read_spherex_mef  # noqa: F401 - import check only; keeps optional dependency failures here, not mid-run
             cen, size, _, _ = cutout_geometry(spec, ref, opts, selected)

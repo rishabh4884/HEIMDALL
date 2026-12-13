@@ -40,6 +40,7 @@ from ..ingest.spherex import read_spherex_mef
 from ..pipeline.results import canonical_hash, plain
 from . import astrometry, hypotheses
 from .astrometry import ReferenceAstrometry, W1_AB_OFFSET, W2_AB_OFFSET
+from .coverage import assess_footprints
 from .measure import measure_image, select_controls
 from .motion import analyse_motion
 from .neighbours import assess_neighbours
@@ -47,7 +48,7 @@ from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.5.0-provisional"
+TARGET_METHODS_VERSION = "targets-1.6.0-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 
@@ -84,14 +85,15 @@ def _obs_time(o) -> float:
     return math.inf
 
 
-def select_observations(observations: list, n_max: int, gap_days: float) -> tuple[list, dict]:
+def select_observations(observations: list, n_max: int, gap_days: float, *, reference=None) -> tuple[list, dict]:
     """Fill a bounded, nested sample without looking at the target flux.
 
-    Give every epoch a turn before returning to one. Within that constraint
+    Prefer full footprints before edge fallbacks. Within a tier,
     prefer new detector groups, then spread repeats across the observed times.
     Each prefix of the selection order is also the result at that smaller cap.
     """
     unique = {}
+    footprints = {}
     invalid = 0
     for o in observations:
         t = _obs_time(o)
@@ -99,29 +101,41 @@ def select_observations(observations: list, n_max: int, gap_days: float) -> tupl
             invalid += 1
             continue
         # Archive mirrors may repeat an exposure. Never count an ID twice.
+        footprint = _val(o, "footprint")
+        if o.obs_id in footprints and footprints[o.obs_id] != footprint:
+            footprint = None  # conflicting footprints must not exclude this exposure
+        footprints[o.obs_id] = footprint
         key = (t, str(_val(o, "detector")), str(_val(o, "release")))
         if o.obs_id not in unique or key < unique[o.obs_id][0]:
             unique[o.obs_id] = (key, o)
     obs = sorted((key[0], o.obs_id, key[1], o) for key, o in unique.values())
     epochs, index = build_epochs([(oid, t) for t, oid, _, _ in obs], gap_days)
+    coverage, assessment = {}, None
+    if reference is not None:
+        coverage, assessment = assess_footprints(
+            [(t, oid, footprints[oid]) for t, oid, _, o in obs], reference, MID_SURVEY_MJD)
     groups = {}
     for t, oid, det, o in obs:
+        if coverage.get(oid) == "OUTSIDE":
+            continue
         groups.setdefault((index[oid], det), []).append((t, oid, o))
 
+    preferred = {k: [r for r in rows if coverage.get(r[1]) != "EDGE"] for k, rows in groups.items()}
     groups_used = {k: [] for k in groups}
     epoch_times = {e.index: [] for e in epochs}
     detector_n = {}
     mid = {e.index: (e.mjd_start+e.mjd_end)/2 for e in epochs}
     nearest = {e.index: 0. for e in epochs}
     chosen = []
-    for _ in range(min(n_max, len(obs))):
+    for _ in range(min(n_max, sum(map(len, groups.values())))):
         def priority(key):
             e, det = key
             # Start with the earliest epoch, then repeatedly fill the largest gap.
-            return (len(groups_used[key]), len(epoch_times[e]), -nearest[e], detector_n.get(det, 0), e, det)
+            return (len(groups_used[key]) >= len(preferred[key]), len(groups_used[key]), len(epoch_times[e]),
+                    -nearest[e], detector_n.get(det, 0), e, det)
         k = min((k for k in groups if len(groups_used[k]) < len(groups[k])), key=priority)
         e, det = k
-        rows = groups[k]
+        rows = preferred[k] if len(groups_used[k]) < len(preferred[k]) else groups[k]
         times = epoch_times[e]
         if not times:
             first = rows[-1] if e == len(epochs) - 1 and e else rows[0]
@@ -140,8 +154,12 @@ def select_observations(observations: list, n_max: int, gap_days: float) -> tupl
         detector_n[det] = detector_n.get(det, 0) + 1
     counts = [len(ids) for ids in groups_used.values() if ids]
     order = [o.obs_id for o in chosen]
+    if assessment:
+        assessment["n_selected_edge"] = sum(coverage[oid] == "EDGE" for oid in order)
+        assessment["n_selected_unknown"] = sum(coverage[oid] == "UNKNOWN" for oid in order)
     chosen.sort(key=lambda o: (_obs_time(o), o.obs_id))
     return chosen, {
+        "footprint_check": assessment,
         "rule": (f"Epochs split at gaps over {gap_days:g} days. Cover epochs from the ends inward, balance detector groups, "
                  "then fill remaining slots using the time separation within each epoch. No flux or target name enters selection."),
         "budget": n_max, "n_available": len(observations), "n_timed_unique": len(obs), "n_missing_time": invalid,
@@ -355,10 +373,15 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     if disc.outcome is ResultOutcome.NO_OBSERVATIONS:
         result["coverage"] = {"n_discovered": 0, "n_selected": 0, "n_measured": 0}
         return _finish(result, created, "COMPLETED", "LIMITED_BY_DATA", "the searched collection returned no exposures at this position with the selected filters", settings, opts, store)
-    selected, rule = select_observations(list(disc.observations), opts.max_observations, config.temporal.epoch_gap_days)
+    selected, rule = select_observations(list(disc.observations), opts.max_observations, config.temporal.epoch_gap_days,
+                                         reference=ref)
     result["coverage"] = _coverage_summary(list(disc.observations), selected, config.temporal.epoch_gap_days)
     result["selection"] = rule
     if not selected:
+        if rule["n_timed_unique"] and rule["footprint_check"]["n_outside"] == rule["n_timed_unique"]:
+            return _finish(result, created, "COMPLETED", "LIMITED_BY_DATA",
+                           "Archive images overlap the search region, but all timed footprints miss the predicted position beyond the edge allowance.",
+                           settings, opts, store)
         return _finish(result, created, "COMPLETED", "LIMITED_BY_DATA",
                        "The archive listed exposures but none has a usable time within this request.", settings, opts, store)
     # 3. cutout geometry --------------------------------------------------------------------

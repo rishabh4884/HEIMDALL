@@ -12,6 +12,7 @@ from datetime import timedelta
 from .contracts import ErrorCode, HeimdallError
 from .dataservice.inventory import now_iso
 from .dataservice.schemas import digest
+from .targets.coverage import eligible_count
 
 FOLLOWUP_SCHEMA = "heimdall.followup/1.1"
 OPEN = {"CANNOT_EXCLUDE", "NOT_ASSESSABLE", "CONSISTENT", "SUPPORTED"}
@@ -92,14 +93,14 @@ def propose(result: dict, service=None) -> list[dict]:
                      calibration_artifact="The same change appears in field stars.")
         why.append("Repeated samples in the same band can separate brightness changes from wavelength and calibration effects.")
     if tests:
-        available = selection.get("n_timed_unique", selection.get("n_available"))
+        available = eligible_count(selection)
         selected = selection.get("n_selected", len(result.get("measurements") or []))
         no_more = available is not None and selected >= available
         cap = min(64, n_now * 2)
-        blocked = ("All indexed exposures for this selection were already chosen." if no_more else
+        blocked = ("All eligible indexed exposures for this selection were already chosen." if no_more else
                    "Already at the 64-image cap. Narrow the detector selection or change the date range." if cap <= n_now else None)
         if available is not None:
-            why.append(f"The recorded selection used {selected} of {available} exposures across {selection.get('n_epochs_available', 'unknown')} indexed epochs.")
+            why.append(f"The recorded selection used {selected} of {available} eligible exposures across {selection.get('n_epochs_available', 'unknown')} indexed epochs.")
         if saturated:
             why.append("Repeated exposures in these detectors may saturate again.")
         why.append("More images do not guarantee new epochs or usable measurements.")

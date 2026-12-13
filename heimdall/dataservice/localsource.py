@@ -74,6 +74,8 @@ class LocalStoreSource(DataSource):
             md["wavelength_max"] = src(o.wl_max_um, ValueClass.QUANTITY, "um", Uncertainty.unavailable())
         if o.source_version:
             md["pipeline_version"] = src(o.source_version, ValueClass.CATEGORICAL)
+        if o.footprint:
+            md["footprint"] = src(o.footprint, ValueClass.CATEGORICAL)
         return Observation(obs_id=o.obs_id, source_id=SOURCE_ID, provenance=Provenance(origin=origin, retrieved_at=now, software_version=__version__, products=(prod,)), metadata=md)
 
     # -- retrieval ------------------------------------------------------------------------------

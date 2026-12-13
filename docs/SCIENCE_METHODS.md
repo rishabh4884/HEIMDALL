@@ -19,6 +19,24 @@ bitmask, a zodiacal-light model, a PSF model and a wavelength lookup table.
 Product-specific assumptions and limitations are documented alongside the
 relevant adapters and ingestion checks.
 
+### Does the image contain this position?
+
+An archive search can return images that touch only the edge of the search
+circle. HEIMDALL measures the signed distance from the predicted target to
+the nearest point on each reported spherical polygon, including its corners.
+For borderline images it propagates the track to the exposure time. The guard
+is 40 arcseconds plus three times the square root of the trace of the position
+covariance in square arcseconds. This is a sampling allowance, not a confidence
+interval for the archive geometry.
+
+Images farther outside than the guard do not spend an exposure slot. Those
+near the boundary are fallback choices after the main sample. Missing, invalid
+or conflicting footprints stay eligible. The selection report records the
+exceptions and margins. The delivered pixels still undergo the normal WCS,
+stamp and flag checks. An omitted image does not count as a non-detection.
+The larger-sample follow-up uses the eligible count. The rule is independent
+of object names, previous detections and measured brightness.
+
 ## 2. Quality control (`ingest/spherex.py`)
 
 *Plain language:* before using an image we check that it is what it claims to
