@@ -327,6 +327,19 @@ label.inline input { width: auto; min-height: 0; }
 .twin-status { margin-top: 10px; }
 details.limits { margin: 8px 0; font-size: .84rem; }
 details.limits .field-grid { grid-template-columns: repeat(2, 1fr); }
+#region-form:not(:has([value="field"]:checked)) .field-only,
+#region-form:not(:has([value="VARIABLE_STAR"]:checked, [value="MOVING_OBJECT"]:checked)) .position-only,
+#region-form:has([value="select"]:checked, [value="coverage"]:checked) :is(.limits, .analysis-only) { display: none; }
+.control-option { background: var(--accent-tint); padding: 8px 12px; border-radius: 6px; }
+.control-option label { font-weight: 650; }
+.recovery { padding: 8px 0; font-variant-numeric: tabular-nums; }
+.recovery-row { display: grid; grid-template-columns: 2.6em 4.3em minmax(2em, 1fr) 9em; gap: 5px; align-items: center; min-height: 27px; font-size: .81rem; }
+.recovery-row > :last-child { text-align: end; }
+.recovery-row + .recovery-row { border-top: 1px solid var(--rule); }
+.ci-mark { display: flex; margin: 0 5px; }
+.ci-mark svg { width: 100%; height: 18px; overflow: visible; }
+.ci-mark line { stroke: var(--accent); stroke-width: 3; }
+.ci-mark circle { fill: var(--point); stroke: var(--navy); stroke-width: 1; }
 .diff-disclosure { margin-top: 10px; border: 2px solid #423e5d; background: #383045; color: #e4d9ff; border-radius: 8px; padding: 9px 11px; max-width: 760px; }
 .diff-disclosure p { margin-top: 4px; font-size: .84rem; }
 .diff-disclosure button { margin-top: 8px; }

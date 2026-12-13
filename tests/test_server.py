@@ -125,6 +125,22 @@ class HardeningTests(ApiTests):
 
 
 class FieldRunApiTests(ApiTests):
+    def test_field_controls_are_opt_in_and_survive_the_job_boundary(self):
+        from heimdall.fieldruns import _request
+        field = {"ra": 96.911, "dec": -37, "detectors": [2]}
+        for bad in [None, 0, 1, "false", []]:
+            self.assertEqual(self.err("POST", "/api/v1/runs", body=field | {"run_validation": bad}).status, 400)
+        ids = []
+        for toggle in [{}, {"run_validation": False}, {"run_validation": True}]:
+            code, res = self.call("POST", "/api/v1/runs", body=field | toggle)
+            self.assertEqual(code, 202)
+            ids.append(res["job"]["job_id"])
+            job = self.engine.data_service().jobs.get(ids[-1])
+            self.assertIs(_request(job["payload"]).run_validation, toggle.get("run_validation", False))
+        self.assertEqual(ids[0], ids[1])
+        self.assertNotEqual(ids[0], ids[2])
+        self.assertEqual(self.engine.runs(), [])
+
     def test_field_run_is_an_explicit_durable_job_and_inputs_are_bounded(self):
         code, a = self.call("POST", "/api/v1/runs", body={"ra": 150.1, "dec": 2.2, "radius": 0.05, "detectors": [2], "max_observations": 4})
         self.assertEqual(code, 202)

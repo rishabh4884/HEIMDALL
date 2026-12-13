@@ -6,6 +6,16 @@ console error. Run `node --test tests/test_frontend_modules.mjs` for the pure mo
 
 ## Using the instrument
 
+### Local field controls
+
+Choose **Region & run → Run a blind field investigation → Run field controls**. Adjust the detector selection, date limits (MJD), cutout width or observation cap before submitting. The worker runs the extra procedures only on request. The API equivalent is a boolean `run_validation` on `POST /api/v1/runs` (default false). Runs with and without controls are separate jobs.
+
+Open **Objects → Saved fields** and look for the position and control count. Select **Field controls** on the result. Read the S/N plot from left to right within each row. The dot shows the fraction recovered and the line spans its pointwise 95% Wilson interval. Empty bins have no estimate. The inverted-image table shows negative peaks and a Poisson interval per usable image. An exposure opens its observation record. The moving-object test reports coverage separately from successful linking. Procedure records include the sample, thresholds, scope, and limitations.
+
+**Try a wider field** opens an editable request with the radius and cutout increased where possible. Extra area may supply more isolated test positions. It changes the experiment. Compare manifests, calibration and masks before drawing conclusions across fields. Browsing and setting up a new request do not submit work.
+
+### Navigation
+
 - **Sky workspace.** The map fills the viewport. Open Objects for targets and saved fields, or open Investigation, Measurements, Compare images, or Layers & filters along the edge. Each panel scrolls independently. Close it with its × button or Escape. Wavelength, Time and Navigation expand from the bottom edge. Workbench contains jobs, data status, the instrument manual, view sharing and citations.
 - **Links and history.** Every deliberate change becomes a stable link:
   - record, camera, wavelength plane, layers, filters and selection;

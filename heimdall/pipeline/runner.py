@@ -990,5 +990,7 @@ class RunStore:
             except (OSError, ValueError):
                 continue
             out.append({"run_id": data.get("run_id"), "created_at": data.get("created_at"), "data_origin": data.get("data_origin"),
+                        "n_controls": len((data.get("validation") or {}).get("runs") or []),
+                        "region": [(data.get("request") or {}).get(k) for k in ("ra_deg", "dec_deg", "radius_deg")],
                         "status": data.get("status"), "n_candidates": len(data.get("candidates", [])), "path": str(path.parent)})
         return out

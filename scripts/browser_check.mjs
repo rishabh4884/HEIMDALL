@@ -510,6 +510,36 @@ try {
     }
     return `${real.run_id}${syn ? ` + synthetic ${syn.run_id}` : ""}`;
   });
+  await check("field controls: recoveries, noise checks, new limits and linked exposures", async () => {
+    const before = posts.length;
+    const { runs } = await (await fetch(`${BASE}/api/v1/runs`)).json();
+    const row = runs.find(r => r.data_origin === "REAL" && r.n_controls);
+    if (!row) return "no real field controls in this store";
+    await go(`/?run=${row.run_id}`);
+    await waitFor('document.querySelector("#record").textContent.includes("Field controls")');
+    if (!await evaluate('return document.querySelector("#record").checkVisibility()')) await click('button[data-panel="investigations"]');
+    await click('#record [data-action="tab"][data-id="deeper"]');
+    await waitFor('document.querySelector("#record").textContent.includes("Procedure records")');
+    const count = await evaluate('return document.querySelectorAll("#record .recovery-row").length');
+    if (count) {
+      assert(await evaluate('const r=document.querySelector(".recovery");return r.checkVisibility() && r.clientWidth > 0 && r.scrollWidth<=r.clientWidth+1'), "recovery plot hidden or overflowing");
+      await shot("field-controls");
+    }
+    if (await evaluate('return !!document.querySelector(\'#record [data-action="field-controls"]\')')) {
+      await click('#record [data-action="field-controls"]');
+      assert(await evaluate(`const f=document.querySelector("#region-form");return f.run_validation.checked && f.intent.value==="field" &&
+        Number(f.radius.value)>${Number(row.region[2])}`), "new limits missing or unconfirmed");
+      await click('#region-form input[value="MOVING_OBJECT"]');
+      assert(!await evaluate('return document.querySelector(".control-option").checkVisibility()'), "field controls leaked to position requests");
+      await press("Escape");
+    }
+    if (await evaluate('return !!document.querySelector(\'#record [data-action="observation"]\')')) {
+      await click('#record [data-action="observation"]');
+      await waitFor('location.search.includes("observation")');
+    }
+    assert(posts.length === before, "control inspection submitted a new job");
+    return `${row.run_id} · ${row.n_controls} procedures`;
+  });
   await check("coordinate coverage browsing never POSTs an analysis", async () => {
     const before = posts.length;
     await go("/?field=150.1,2.2,0.05");

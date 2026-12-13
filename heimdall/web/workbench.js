@@ -750,7 +750,8 @@ function renderHeader() {
   const doc = state.doc;
   const r = state.record;
   const target = doc?.target || state.targets.find((t) => t.target_id === (r?.kind === "target" ? r.id : targetOfVersion(r?.id)));
-  $("title").textContent = r?.kind === "constellation" ? groupName(r.id) : target?.name || (doc?.run_id ? `Field run ${doc.run_id}` : r?.kind === "field" ? `Region ${r.field.ra.toFixed(4)}, ${r.field.dec >= 0 ? "+" : ""}${r.field.dec.toFixed(4)}` : "Explore the sky");
+  const runName = finite(doc?.request?.ra_deg) ? `Field ${number(doc.request.ra_deg, 5)}°, ${number(doc.request.dec_deg, 5)}°` : "Field run";
+  $("title").textContent = r?.kind === "constellation" ? groupName(r.id) : target?.name || (doc?.run_id ? runName : r?.kind === "field" ? `Region ${r.field.ra.toFixed(4)}, ${r.field.dec >= 0 ? "+" : ""}${r.field.dec.toFixed(4)}` : "Explore the sky");
   $("subtitle").textContent = r?.kind === "constellation" ? "IAU sky region · CDS VI/49" : doc?.investigation_id ? `${doc.investigation_id} · ${label(target?.category)}` : doc?.run_id ? "Saved SPHEREx blind field run" :
     r?.kind === "field" ? "Coverage browsing (metadata only; no analysis)" : "Explore SPHEREx observations and trace findings to their evidence.";
   $("heading-chips").innerHTML = doc ? [badge(doc.data_origin === "REAL" ? "Real data (stored)" : doc.data_origin, doc.data_origin === "SYNTHETIC" ? "warn" : "good"),
@@ -1241,7 +1242,11 @@ function renderLibrary() {
   const current = state.doc?.target?.target_id || state.record?.id;
   let entries;
   if (state.library === "constellations") entries = state.groups.map(g => [g.id, g.name, `${g.id} · IAU sky region`, "constellation"]);
-  else if (state.library === "runs") entries = state.runs.map(r => [r.run_id, r.run_id, `${label(r.data_origin)} · ${r.n_candidates ?? 0} candidates`, "run"]);
+  else if (state.library === "runs") entries = state.runs.map(r => {
+    const position = r.region?.length === 3 && r.region.every(finite) ? `${number(r.region[0], 5)}°, ${number(r.region[1], 5)}° · r ${number(r.region[2], 4)}°` : "";
+    return [r.run_id, position || r.run_id, [label(r.data_origin), `${r.n_candidates ?? 0} candidates`,
+      r.n_controls ? `${r.n_controls} controls` : "", position ? r.run_id : ""].filter(Boolean).join(" · "), "run"];
+  });
   else entries = state.targets.map(t => [t.target_id, t.name, [t.target_id, t.catalogue_id, t.saved?.data_origin,
     t.record_error || (t.saved ? label(t.saved.status?.test_status) : t.attempt_available ? "Attempt recorded" : "No saved result")].filter(Boolean).join(" · "), "target"]);
   $("library").setAttribute("aria-busy", "false");
@@ -1375,11 +1380,15 @@ function renderJobsDialog() {
   }).catch((e) => { const el = $("server-jobs"); if (el) el.innerHTML = empty(describe(e).message, true); });
 }
 
-function regionDialog(category = "field") {
+function regionDialog(category = "field", controls = null) {
   const v = sky.view;
   const f = state.record?.kind === "field" ? state.record.field : fieldCenter() || { ra: v.ra, dec: v.dec, radius: .05 };
   const caps = list(state.capabilities?.analyses);
   const fieldCap = caps.find((a) => a.id === "field_run");
+  const req = controls ? state.doc?.request : null;
+  const wider = controls === "wider";
+  const radius = Math.min(.5, Math.max(.005, (f.radius || .05) * (wider ? 1.5 : 1)));
+  const size = Math.min(.5, Math.max(req?.cutout_size_deg ?? .1, wider ? radius * 2 : 0));
   const workerWarn = (state.health?.offline ? `<p class="notice compact">Offline mode: nothing is fetched. Coverage reads only the existing index; a new run is queued and waits for network access.</p>` : "")
     + (state.health && !state.health.worker?.running ? `<p class="notice compact">No worker is running: a queued run will wait until one starts. Saved results stay available.</p>` : "");
   // Offer only what the backend declares (GET /capabilities); an absent capability is shown disabled with the reason.
@@ -1387,8 +1396,8 @@ function regionDialog(category = "field") {
   const opt = (value, text, capId) => `<label class="inline"><input type="radio" name="intent" value="${value}" ${category === value && has(capId) ? "checked" : ""} ${has(capId) ? "" : "disabled"}> ${text}${has(capId) ? "" : " <small>(not offered by this server)</small>"}</label>`;
   openDialog("Region & run", `<form id="region-form" novalidate>
     <p class="compact">ICRS decimal degrees, or paste "h:m:s d:m:s" into the position box.</p>
-    <label>Position <input name="pos" value="${number(f.ra, 5)} ${number(f.dec, 5)}" aria-describedby="pos-error" required></label><p id="pos-error" class="field-error" role="alert"></p>
-    <label>Radius (°) <input name="radius" type="number" min="0.005" max="0.5" step="any" value="${number(Math.min(.5, Math.max(.005, f.radius || .05)), 4)}" aria-describedby="radius-error" required></label><p id="radius-error" class="field-error" role="alert"></p>
+    <label>Position <input name="pos" value="${number(f.ra, 12)} ${number(f.dec, 12)}" aria-describedby="pos-error" required></label><p id="pos-error" class="field-error" role="alert"></p>
+    <label>Radius (°) <input name="radius" type="number" min="0.005" max="0.5" step="any" value="${number(radius, 10)}" aria-describedby="radius-error" required></label><p id="radius-error" class="field-error" role="alert"></p>
     <fieldset><legend>Action</legend>
       ${opt("coverage", "Browse coverage (metadata only; never analysis)", "coverage")}
       <label class="inline"><input type="radio" name="intent" value="select" ${category === "select" ? "checked" : ""}> Select plotted records within the radius</label>
@@ -1396,18 +1405,25 @@ function regionDialog(category = "field") {
       ${opt("MOVING_OBJECT", "Investigate this position · motion first", "target_investigation")}
       ${opt("VARIABLE_STAR", "Investigate this position · variability first", "target_investigation")}
     </fieldset>
-    <p class="compact">Both position investigations assess motion and brightness. The choice sets the headline. Catalogue matching uses the entered position at epoch J2000.</p>
-    <details class="limits"><summary>Request limits (optional)</summary>
+    ${fieldCap?.run_validation ? `<div class="field-only control-option">
+      <label class="inline"><input type="checkbox" name="run_validation" ${controls ? "checked" : ""}> Run field controls</label>
+      <p class="compact">Measure recovery with simulated sources, check negative peaks and test track linking. Adds processing time.</p>
+      ${req ? para(wider ? "Larger radius and cutouts can provide more test positions. This is a new field selection and may require new downloads." :
+        "Previous limits are filled in. This uses the current data selection and settings. Compare the input manifests before comparing results.") : ""}
+    </div>` : ""}
+    <p class="compact position-only">Both position investigations assess motion and brightness. The choice sets the headline. Catalogue matching uses the entered position at epoch J2000.</p>
+    <details class="limits" ${req ? "open" : ""}><summary>Request limits (optional)</summary>
       <div class="field-grid">
-        <label>Detectors <input name="detectors" placeholder="all, or e.g. 2,5" pattern="[1-6](,[1-6])*" aria-describedby="limits-error"></label>
-        <label>Max observations <input name="max_observations" type="number" min="1" max="64" step="1" placeholder="default" aria-describedby="limits-error"></label>
-        <label>MJD from <input name="mjd_start" type="number" step="any" aria-describedby="limits-error"></label>
-        <label>MJD to <input name="mjd_end" type="number" step="any" aria-describedby="limits-error"></label>
+        <label>Detectors <input name="detectors" value="${h(list(req?.detectors).join(","))}" placeholder="all, or e.g. 2,5" pattern="[1-6](,[1-6])*" aria-describedby="limits-error"></label>
+        <label>Max observations <input name="max_observations" type="number" min="1" max="64" step="1" value="${h(req?.max_observations)}" placeholder="default" aria-describedby="limits-error"></label>
+        <label>MJD from <input name="mjd_start" type="number" step="any" value="${h(req?.mjd_start)}" aria-describedby="limits-error"></label>
+        <label>MJD to <input name="mjd_end" type="number" step="any" value="${h(req?.mjd_end)}" aria-describedby="limits-error"></label>
+        <label class="field-only">Cutout width (°) <input name="cutout_size_deg" type="number" step="any" min="0.01" max="0.5" value="${number(size, 10)}" aria-describedby="limits-error"></label>
       </div>
-      <p class="compact">Each observation is one cutout to verify or download (about 4 MB, the measured stored size); fewer observations and a narrower time window mean less transfer. Field runs allow up to 32 observations; coordinate tests up to 64.</p>
+      <p class="compact">Each observation needs one cutout. Transfer increases with cutout area. Field runs allow up to 32 observations and coordinate tests up to 64.</p>
       <p id="limits-error" class="field-error" role="alert"></p>
     </details>
-    <p class="compact">Runs are explicit and durable: an identical saved result returns at once (200); otherwise a job is queued (202) and may download cutouts. ${fieldCap?.limits ? `Field limits: ${h(JSON.stringify(fieldCap.limits))}.` : "Field radius ≤ 0.5°, up to 32 observations."} Coordinate tests use the engine's defaults (up to 64 observations).</p>
+    <p class="compact analysis-only">An identical saved result opens immediately. New runs are queued and may download cutouts.</p>
     ${workerWarn}
     <div class="form-actions"><button class="primary" type="submit">Continue</button></div></form>`, "region");
 }
@@ -1646,6 +1662,7 @@ function runAction(el) {
     case "select-visible": return selectVisible();
     case "region-dialog": return regionDialog("coverage");
     case "run-dialog": return regionDialog(id);
+    case "field-controls": return regionDialog("field", id);
     case "guide": return guide(0);
     case "more-rows": state.rowLimit = (state.rowLimit || 400) + 400; return render();
     case "tour-autoplay": return autoplayTour();
@@ -1821,6 +1838,14 @@ function bind() {
     if (pos.error || $("radius-error").textContent) return; // values stay as entered
     const intent = fd.get("intent") || "coverage";
     const field = { ra: pos.ra, dec: pos.dec, radius };
+    if (intent === "coverage") { $("dialog").close(); return openRecord("field", null, { field }); }
+    if (intent === "select") {
+      $("dialog").close();
+      const cosd = Math.cos(pos.dec * Math.PI / 180);
+      const data = canvasLayers();
+      const items = ["detections", "sources", "candidates", "reference"].flatMap((k) => list(data[k]).filter((i) => finite(i.ra) && Math.hypot(deltaRA(i.ra, pos.ra) * cosd, i.dec - pos.dec) <= radius));
+      return onRegion(items, null, `within ${radius}° of ${pos.ra.toFixed(4)}, ${pos.dec.toFixed(4)}`);
+    }
     const limits = {};
     const det = String(fd.get("detectors") || "").replace(/\s+/g, "");
     const maxObs = fd.get("max_observations"), t0 = fd.get("mjd_start"), t1 = fd.get("mjd_end");
@@ -1831,16 +1856,14 @@ function bind() {
     if (t0) limits.mjd_start = Number(t0);
     if (t1) limits.mjd_end = Number(t1);
     if (finite(limits.mjd_start) && finite(limits.mjd_end) && limits.mjd_start > limits.mjd_end) limitError = "MJD to must be at or after MJD from.";
+    if (intent === "field") {
+      const width = Number(fd.get("cutout_size_deg"));
+      if (!finite(width) || width < .01 || width > .5) limitError = "Cutout width must be between 0.01° and 0.5°.";
+      else limits.cutout_size_deg = width;
+      if (fd.has("run_validation")) limits.run_validation = true;
+    }
     $("limits-error").textContent = limitError;
     if (limitError) { e.target.querySelector("details.limits").open = true; return; } // entered values are kept
-    if (intent === "coverage") { $("dialog").close(); return openRecord("field", null, { field }); }
-    if (intent === "select") {
-      $("dialog").close();
-      const cosd = Math.cos(pos.dec * Math.PI / 180);
-      const data = canvasLayers();
-      const items = ["detections", "sources", "candidates", "reference"].flatMap((k) => list(data[k]).filter((i) => finite(i.ra) && Math.hypot(deltaRA(i.ra, pos.ra) * cosd, i.dec - pos.dec) <= radius));
-      return onRegion(items, null, `within ${radius}° of ${pos.ra.toFixed(4)}, ${pos.dec.toFixed(4)}`);
-    }
     const desc = Object.entries(limits).map(([k, v]) => `${k}=${v}`).join(" ");
     if (intent === "field") return submit("/runs", { ...field, ...limits }, `Field run at ${pos.ra.toFixed(4)}, ${pos.dec.toFixed(4)} r=${radius}${desc ? ` (${desc})` : ""}`);
     return submit("/investigations", { ra: pos.ra, dec: pos.dec, category: intent, ...(Object.keys(limits).length ? { options: limits } : {}) },

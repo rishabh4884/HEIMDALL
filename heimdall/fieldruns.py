@@ -13,7 +13,8 @@ from .dataservice.schemas import JOB_TO_READINESS, JobState, Readiness, digest
 from .pipeline.runner import PIPELINE_VERSION, InvestigationRequest
 
 KIND_FIELD = "FIELD_INVESTIGATION"
-FIELDS = ("ra_deg", "dec_deg", "radius_deg", "detectors", "mjd_start", "mjd_end", "max_observations", "cutout_size_deg", "context")
+FIELDS = ("ra_deg", "dec_deg", "radius_deg", "detectors", "mjd_start", "mjd_end", "max_observations", "cutout_size_deg", "context",
+          "run_validation")
 
 
 def _payload(request: InvestigationRequest) -> dict:

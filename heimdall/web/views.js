@@ -2,6 +2,7 @@
 // (claim types, statuses, gates); nothing scientific is recomputed in the browser.
 import { action, badge, details, empty, facts, finite, group, h, json, label, list, number, obsAction, para, stack, table } from "./records.js";
 import { formatEpoch } from "./timeline.js";
+import { controlLink, fieldControlView } from "./field-controls.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -106,8 +107,9 @@ function runAnswer(state) {
   const doc = state.doc;
   const candidates = list(doc.candidates);
   return `${doc.data_origin === "SYNTHETIC" ? `<p class="synthetic-flag">SYNTHETIC · NOT REAL DATA</p>` : ""}
-    <section class="quick-answer"><h3>Field result</h3><p>${candidates.length} candidate${candidates.length === 1 ? "" : "s"} for review from ${list(doc.observations).length} observations. Blind-pipeline outputs come from methods not validated on real data; ranking is review priority, never a probability of discovery.</p></section>
+    <section class="quick-answer"><h3>Field result</h3><p>${candidates.length} candidate${candidates.length === 1 ? "" : "s"} for review from ${list(doc.observations).length} observation records. ${candidates.length ? "Start with the highest-ranked candidate and inspect its contributing images. Rank measures review priority, not discovery probability." : "Check which images were usable and how faint a source the search could recover before interpreting this result."}</p></section>
     ${statusChips(doc)}
+    ${controlLink(doc)}
     ${facts([["Observations", list(doc.observations).length], ["Pipeline detections", list(doc.detections).length], ["Associated sources", list(doc.sources).length], ["Candidates", candidates.length], ["Data origin", doc.data_origin]])}
     ${group("Candidates (review priority order)", stack(candidates.slice().sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9)).map((c) =>
       action(label(c.kind), "candidate", c.candidate_id, [c.attention_level ? `attention ${label(c.attention_level)}` : "", c.candidate?.validity?.state].filter(Boolean).join(" · "))), "No candidates were recorded in this run."))}
@@ -203,7 +205,8 @@ export function hypothesesGrid(doc, spatial) {
 
 export function deeperPage(state) {
   const doc = state.doc || {};
-  if (doc.run_id) return group("Candidates and their explanations", para("Open a candidate (map or Quick answer) to see its evidence graph, dependency groups and competing explanations."));
+  if (doc.run_id) return fieldControlView(doc) + (list(doc.candidates).length ? group("Candidate evidence", stack([
+    action("Review candidates", "tab", "answer", "Evidence graphs, dependencies and competing explanations")])) : "");
   const p = state.patterns;
   const dims = list(p?.dimensions);
   return `${group("Competing hypotheses", hypothesesGrid(doc, dims.find(d => d.dimension === "spatial")))}

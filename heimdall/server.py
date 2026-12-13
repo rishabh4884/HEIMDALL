@@ -455,12 +455,15 @@ class Api:
         from .pipeline.runner import InvestigationRequest
         if not isinstance(body, dict):
             raise ApiError(400, "INPUT_INVALID", "body must be a JSON object")
-        allowed = {"ra", "dec", "radius", "detectors", "max_observations", "cutout_size_deg", "mjd_start", "mjd_end"}
+        allowed = {"ra", "dec", "radius", "detectors", "max_observations", "cutout_size_deg", "mjd_start", "mjd_end", "run_validation"}
+        if not isinstance(body.get("run_validation", False), bool):
+            raise ApiError(400, "INPUT_INVALID", "run_validation must be a boolean")
         unknown = set(body) - allowed
         if unknown:
             raise ApiError(400, "INPUT_INVALID", f"unknown fields {sorted(unknown)}")
         q = {k: [str(v)] for k, v in body.items() if v is not None and k in ("ra", "dec", "radius", "max_observations", "cutout_size_deg", "mjd_start", "mjd_end")}
         req = InvestigationRequest(ra_deg=_ra(_num(q, "ra", -360.0, 720.0)), dec_deg=_num(q, "dec", -90.0, 90.0), radius_deg=_num(q, "radius", 0.005, 0.5, 0.05),
+                                   run_validation=body.get("run_validation", False),
                                    source_id="irsa-spherex", detectors=list(_detectors(body.get("detectors")) or []) or None,
                                    max_observations=int(_num(q, "max_observations", 1, 32, 8)), cutout_size_deg=_num(q, "cutout_size_deg", 0.01, 0.5, 0.1),
                                    mjd_start=_num(q, "mjd_start", 50000, 80000) if "mjd_start" in q else None,
