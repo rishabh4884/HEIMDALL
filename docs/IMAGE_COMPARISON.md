@@ -5,6 +5,30 @@ point response, a shift in registration, or a genuine change in flux. Use the
 views below to separate these possibilities before inspecting the signed
 measurements. No pixel in Compare creates or strengthens a scientific claim.
 
+## Working with the viewer
+
+1. Open **Compare images** or choose a matched pair in **Measurements → Repeated bands**.
+   A stays pinned. B follows the time ribbon on A's detector unless you
+   uncheck **B follows time**. The acquisition-based ranking uses passbands,
+   processing, quality, same-series membership and time. The two numerical
+   planes are checked independently on the server.
+2. Drag the **Wipe** divider, step **Blink** or zoom either image. Use
+   arrow keys on a focused image to move the shared probe. Shift moves
+   five grid points. Home resets the view. Zoom around the pointer with
+   a focused scroll wheel. Drag to pan after zooming. A common stretch is
+   the default. Each exposure retains its own wavelength, coordinates and
+   uncertainty. Check **Predictions** to see the saved positions.
+3. **Difference** requires an explicit acknowledgement for each new pair.
+   Compare **Direct** with **Cross-convolve PSFs**. When the centre is masked,
+   **Find clear centre** checks up to eight local alternatives, preferring
+   to keep A. Only the central mask, frame availability and metadata are
+   used. It reports the attempted pairs. The first clear pair opens with an
+   option to restore the original. No match leaves the selection untouched.
+4. **Open window** detaches the same comparison. Locate either image on
+   the sky or change the active record in the main window. **Dock** returns
+   the comparison to the map. Expand **Alignment, masks & uncertainty** to
+   inspect processing versions and export all numerical planes and masks.
+
 ## Reproducible local inputs
 
 `GET /api/v1/evidence/pair` requires distinct `a` and `b` SHA-256 values,

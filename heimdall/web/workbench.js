@@ -48,6 +48,9 @@ const sky = new SkyMap($("sky"), onCamera, pick, $("map-tooltip"), (text) => {
 }, () => {}, onRegion);
 const twin = new TwinView($("twin"), client, announce);
 twin.onPair = (pair) => { state.twinPair = pair; syncUrl(false); };
+twin.onWindow = pop => openPanel(pop ? "none" : "twin");
+twin.onLocate = id => select("observation", id, {keepPanel:true});
+twin.onExport = pair => download(JSON.stringify(pair,null,2), "heimdall-pair.json", "application/json");
 const jobs = new JobTracker({ client, onChange: () => { renderJobBadge(); if ($("dialog").open && $("dialog").dataset.kind === "jobs") renderJobsDialog(); } });
 
 const measurements = measurementWindow({
@@ -782,17 +785,9 @@ function setEpoch(i, { push = false } = {}) {
   renderVisuals();
 }
 
-// With Compare images open, image B follows the ribbon: the observation of the current epoch on image A's detector.
+// Keep A pinned. Prefer the closest compatible band on A's detector for B.
 function followEpochInTwin() {
-  if (document.querySelector(".workspace").dataset.panel !== "twin" || !twin.pair || !twin.ctx) return;
-  const a = twin.ctx.candidates.find((c) => c.obs_id === twin.pair.a);
-  const ids = frameIds();
-  const b = twin.ctx.candidates.find((c) => ids.has(c.obs_id) && c.detector === a?.detector && c.obs_id !== twin.pair.a);
-  if (!b || b.obs_id === twin.pair.b) return;
-  twin.pair = { ...twin.pair, b: b.obs_id };
-  state.twinPair = twin.pair;
-  twin.data = null;
-  twin.load();
+  twin.followEpoch(frameIds());
 }
 
 function stopPlayback(reason) {
@@ -1374,12 +1369,17 @@ function twinContext() {
   const seriesOf = new Map();
   for (const s of list(doc.analyses?.variability?.series)) for (const p of list(s.points)) seriesOf.set(p.obs_id, s.series_id);
   const meas = new Map(list(doc.measurements).map((m) => [m.obs_id, m]));
-  const candidates = [...state.metadata?.entries() || []].filter(([, m]) => m.sha256).map(([obs, m]) => ({ obs_id: obs, sha256: m.sha256, detector: m.detector, mjd: m.mjd,
-    wavelength_um: meas.get(obs)?.wavelength_um ?? m.wave, series: seriesOf.get(obs) })).sort((a, b) => (a.detector - b.detector) || (a.mjd - b.mjd));
+  const candidates = [...state.metadata?.entries() || []].filter(([, m]) => m.sha256).map(([obs, m]) => {
+    const row=meas.get(obs);
+    return {obs_id:obs,sha256:m.sha256,detector:m.detector,mjd:m.mjd,series:seriesOf.get(obs),
+      wavelength_um:row?.wavelength_um ?? m.wave,bandwidth_um:row?.bandwidth_um,release:row?.release,
+      pipeline_version:row?.pipeline_version,wavelength_source:row?.forced?.wavelength_source,
+      excluded:row && (row.status!=="MEASURED" || !!row.saturation_risk?.flagged)};
+  }).sort((a,b)=>(a.detector-b.detector)||(a.mjd-b.mjd));
   const c = list(doc.measurements).find((m) => finite(m.centroid?.ra_deg))?.centroid;
   const ref = doc.reference?.position_at_discovery_epoch || doc.reference;
   const centre = finite(ref?.ra_deg) ? { ra: ref.ra_deg, dec: ref.dec_deg } : c ? { ra: c.ra_deg, dec: c.dec_deg } : doc.request ? { ra: doc.request.ra_deg, dec: doc.request.dec_deg } : null;
-  return { candidates, centre, investigation: doc.investigation_id || null, synthetic: doc.data_origin === "SYNTHETIC", pair: state.twinPair };
+  return { candidates, centre, name: doc.target?.name || state.record?.id, investigation: doc.investigation_id || null, synthetic: doc.data_origin === "SYNTHETIC", pair: state.twinPair };
 }
 
 let twinKey = null;
@@ -1397,7 +1397,8 @@ function renderVisuals() {
   scenes.refresh();
   surveys.sync();
   const key = `${state.gen}|${state.doc?.investigation_id || state.doc?.run_id || ""}`;
-  if (key !== twinKey && !state.loading) { twinKey = key; twin.setContext(twinContext()); }
+  if (state.loading && twinKey!=="loading") {twinKey="loading"; twin.setContext({loading:true});}
+  else if (key !== twinKey && !state.loading) { twinKey = key; twin.setContext(twinContext()); }
   renderFilterSummary();
 }
 
@@ -1585,7 +1586,7 @@ const TOUR = [
   { title: "3 · Wavelength and time", text: "Step through the 102 wavelength planes, or press Separate to see the six simultaneous detector lanes. The Time instrument plays the recorded epochs, in elapsed time or equal steps.", run: () => { openTray("wavelength-instrument"); } },
   { title: "4 · Investigate", text: "The quick answer is the backend's gated headline claim. Evidence and Deeper dive show the measurements, competing hypotheses side by side, and what is not established.", run: () => { openPanel("investigations"); setTab("answer"); } },
   { title: "5 · Understand: a limited result", text: "Barnard's Star (NASA-01) is limited by data: too few usable epochs. That is a complete scientific outcome, shown with its evidence, not a failure or a non-detection.", run: () => openRecord("target", "NASA-01") },
-  { title: "6 · Compare images", text: "Compare images aligns two exact cached products on one north-up grid. Difference mode is offered only when the server marks the pair comparable (same detector, wavelength within tolerance).", run: () => { openRecord("target", "NASA-02").then(() => openPanel("twin")); } },
+  { title: "6 · Compare images", text: "Drag the Wipe divider across two images. Follow the predicted track or register on nearby stars when available. Difference checks the local wavelengths and masks first.", run: () => { openRecord("target", "NASA-02").then(() => openPanel("twin")); } },
 ];
 
 // Interruptible demonstration: advances through the real-record tour; any key, pointer or wheel input stops it.

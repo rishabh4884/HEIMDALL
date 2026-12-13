@@ -414,6 +414,73 @@ try {
     }
     return `${status.split("\n")[0].trim().slice(0, 60)}; B followed ribbon: ${followed}; cross-detector: ${refused === "pending" ? "refused" : refused}`;
   });
+  await check("image wipe, tracked pixel readings, local alternate and linked comparison window", async () => {
+    const before = posts.length;
+    await go("/?target=NASA-02");
+    await click('button[data-panel="twin"]');
+    await waitFor('document.querySelector(".pair-probe")');
+    await click('[data-twin="wipe"]');
+    const rect=await evaluate('const el=document.querySelector(".pair-divider");el.scrollIntoView({block:"center"});const r=el.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}');
+    const mouse=(type,x,buttons)=>send("Input.dispatchMouseEvent",{type,x,y:rect.y,button:type==="mouseMoved"?"none":"left",buttons,clickCount:1});
+    await mouse("mousePressed",rect.x,1);
+    await mouse("mouseMoved",rect.x+55,1);
+    await mouse("mouseReleased",rect.x+55,0);
+    const slider=()=>evaluate('return Number(document.querySelector(".pair-divider").getAttribute("aria-valuenow"))');
+    const after=await slider();
+    assert(after>55,"divider did not follow the drag");
+    await evaluate('document.querySelector(".pair-divider").focus()');
+    await press("ArrowLeft");
+    assert(await slider()===after-1,"divider did not follow keyboard input");
+    await evaluate('document.querySelector(".twin-frame").focus()');
+    const start=await text('[data-read="position"]');
+    await press("ArrowDown");
+    assert((await text('[data-read="position"]'))!==start,"arrow did not change the pixel");
+    await click('[data-twin="zoom-in"]');
+    assert(await evaluate('return new Set([...document.querySelectorAll(".pair-layout canvas")].map(c=>c.style.transform)).size===1'),"wipe cameras disagree");
+    const frame=await evaluate('const el=document.querySelector("[name=twin-frame]");if(el.querySelector("option[value=track]").disabled)return false;el.value="track";el.dispatchEvent(new Event("change",{bubbles:true}));return true');
+    if (frame) {
+      await waitFor('document.querySelector(".pair-probe")');
+      const coord=i=>text('[data-read="coords'+i+'"]');
+      assert((await coord(0)).split("° ·")[0] !== (await coord(1)).split("° ·")[0],"track used one coordinate for both frames");
+    }
+    await shot("pair-wipe");
+    if (await evaluate('return !document.querySelector("[data-twin=difference]").disabled')) {
+      await click("[data-twin=difference]");await click("[data-twin=ack]");
+      if (await evaluate('return !document.querySelector("[data-twin=psf]").disabled')) {
+        await click("[data-twin=psf]");
+        assert((await text(".diff-disclosure")).includes("Central PSFs"),"missing PSF notice");
+        await shot("pair-psf");
+        if (await evaluate('return !!document.querySelector("[data-twin=search]")')) {
+          await click("[data-twin=search]");
+          await waitFor('document.querySelector(".pair-matches [role=status]")',20000);
+          if (await evaluate('return !!document.querySelector("[data-twin=undo-pair]")')) {
+            await click("[data-twin=undo-pair]");
+            await waitFor('document.querySelector(".twin-status")');
+          }
+        }
+      }
+    }
+    await click("[data-twin=side]");
+    await evaluate(`const op=window.open.bind(window);window.open=()=>null;
+      document.querySelector("[data-twin=window]").click(); window.open=op;`,true);
+    assert((await text("#twin")).includes("Window blocked") && await evaluate('return !!document.querySelector("#twin canvas")'),"blocked window lost the images");
+    await evaluate(`const op=window.open.bind(window);window.open=(...args)=>(window.pairChild=op(...args));
+      document.querySelector("[data-twin=window]").click();window.open=op;`,true);
+    await waitFor('pairChild?.document.querySelector(".pair-probe")');
+    const first=await evaluate('return pairChild.document.querySelector("[name=twin-a]").value');
+    await evaluate('pairChild.document.querySelector("[data-twin=swap]").click()');
+    await waitFor('pairChild.document.querySelector(".pair-probe")');
+    assert(await evaluate('return document.querySelector("[name=twin-b]").value')===first,"popup did not change docked pair");
+    await evaluate('pairChild.document.querySelector("[data-twin=locate]").click()');
+    await waitFor('new URLSearchParams(location.search).get("sel")?.startsWith("observation:")');
+    assert(await evaluate('return pairChild.document.querySelector("[name=twin-b]").value')===first, "locating A changed B");
+    await click('button[data-panel="objects"]');
+    await click('.library-item[data-id="NASA-01"]');
+    await waitFor('pairChild.document.title.includes("Barnard") && pairChild.document.querySelector(".pair-probe")');
+    await evaluate('pairChild.document.querySelector("[data-twin=dock]").click()');
+    await waitFor('document.querySelector("#twin").checkVisibility()');
+    assert(posts.length===before,"local inspection issued a write");
+  });
   await check("evidence traversal forward (claim → observation → product) and reverse lookup", async () => {
     await go("/?target=NASA-02&tab=evidence");
     await waitFor(`document.querySelector('#record [data-action="claim"]')`);
