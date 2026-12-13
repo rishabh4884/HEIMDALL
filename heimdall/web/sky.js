@@ -278,6 +278,7 @@ export class SkyMap {
     ctx.clearRect(0, 0, g.w, g.h);
     this.points = [];
     this.survey.draw(ctx, this, g);
+    this.exposureLayer?.(this,g);
     if (this.layers?.grid !== false) this.grid(g);
     ctx.save();
     ctx.beginPath();

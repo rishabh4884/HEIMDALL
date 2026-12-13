@@ -126,14 +126,14 @@ export function scenePanel(doc, m, detached=false) {
     ${detached ? "" : `<button type="button" class="text-button" data-scene-open>Open linked window ↗</button>`}</header>
     ${why || para(list(s.flags).map(signal).join(" · "))}
     <div class="native-pixels">${bands.map(b => stampPanel(stamp,b,scale,focus)).join("")}</div>
-    <div class="scene-scales">${para(`Observed and model · common asinh ±${number(scale,4)} MJy/sr. Native detector axes.`)}
+    <div class="scene-scales">${para(`Background removed · observed and model share asinh ±${number(scale,4)} MJy/sr. Native detector axes.`)}
       <p>Residual and sky grid <b>−5σ</b> <i></i> <b>+5σ</b></p></div>
     <output aria-live="off">${h(pixelDescription(stamp,expected))}</output>${probes}
     <div class="scene-inference"><div>${modelPanel(m)}</div><div>${gridPanel(s)}</div></div>
     <p class="compact" data-popup-message role="status"></p></section>`;
 }
 
-export function bindPixels(root, getDoc, open) {
+export function bindPixels(root, getDoc, open, probe) {
   function set(panel, index, keyboard=false) {
     const m = list(getDoc()?.measurements).find(r => r.obs_id === panel.dataset.scene);
     const stamp = m?.local_scene?.stamp;
@@ -141,6 +141,7 @@ export function bindPixels(root, getDoc, open) {
     const point = scenePixel(stamp,index);
     if (!point) return;
     panel.dataset.pixel = String(index);
+    probe?.(m.obs_id,point.x,point.y,point.data);
     panel.querySelectorAll(".probe-cross").forEach(el => el.setAttribute("transform",`translate(${point.u} ${point.v})`));
     const out = panel.querySelector("output");
     out.setAttribute("aria-live", keyboard ? "polite" : "off");

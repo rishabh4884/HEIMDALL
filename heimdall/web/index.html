@@ -82,6 +82,18 @@
         </div>
         <div class="map-stage" id="map-stage">
           <canvas id="sky" tabindex="0" role="application" aria-roledescription="interactive sky map" aria-label="Interactive ICRS sky map. Arrow keys pan, plus and minus zoom. Use the edge tools to inspect plotted records." aria-describedby="map-description"></canvas>
+          <section id="native-layer" aria-label="Selected exposure" hidden>
+            <div class="native-options">
+              <button type="button" data-native="image" aria-pressed="true" title="Draw the checksum-matched FITS image on the sky">FITS</button>
+              <button type="button" data-native="mosaic" aria-pressed="false" title="Return to the survey mosaic">Mosaic</button>
+              <button type="button" data-native="inspect"></button>
+              <button type="button" data-native="frame" title="Frame this exposure">Frame</button>
+              <button type="button" data-native="mask" title="Show rejected pixels in purple" aria-pressed="false">Mask</button>
+              <button type="button" data-native="lock" aria-pressed="false">Hold range</button>
+              <button type="button" data-native="retry" hidden>Retry</button>
+            </div>
+            <p data-native="state"></p><p data-native="readout"></p>
+          </section>
           <button id="finding-anchor" type="button" hidden></button>
           <div id="comparison-stars" aria-label="Comparison star positions" role="group" hidden></div>
           <section id="finding-readout" aria-label="Active review finding" hidden>
@@ -134,7 +146,7 @@
         <div class="image-credit"><span id="image-status" role="status">Loading SPHEREx DR1 imagery…</span><a href="https://doi.org/10.26131/IRSA679" target="_blank" rel="noopener noreferrer">NASA / IPAC IRSA · DR1</a></div>
       </section>
       <div class="instrument-dock" aria-label="Sky instruments">
-        <button type="button" data-tray="wavelength-instrument" aria-controls="wavelength-instrument" aria-expanded="false">Wavelength <output id="plane-readout"></output></button>
+        <button type="button" data-tray="wavelength-instrument" aria-controls="wavelength-instrument" aria-expanded="false"><span class="plane-kind">Wavelength</span><span class="plane-context">Mosaic λ</span> <output id="plane-readout"></output></button>
         <button type="button" data-tray="time-instrument" aria-controls="time-instrument" aria-expanded="false">Time <output id="time-readout">All visits</output></button>
         <button type="button" data-tray="map-navigation" aria-controls="map-navigation" aria-expanded="false">Navigation</button>
       </div>

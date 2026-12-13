@@ -3,12 +3,15 @@ export const MAX_ALIGNMENT_ERROR = .08;
 
 export function imageTransform(image, project) {
   const { width:w, height:h, mesh_cells:n, icrs_deg:grid } = image;
-  if (!(Number.isInteger(n) && n >= 2 && n <= 64 && grid?.length === (n+1)**2 && w>0 && h>0)) return null;
+  if (!(Number.isInteger(n) && n >= 2 && n <= 64 && grid?.length === (n+1)**2 &&
+      Number.isInteger(w) && Number.isInteger(h) && w>0 && h>0)) return null;
   const points = [];
   let x=0,y=0,ax=0,ay=0,bx=0,by=0,s=0,t=0;
   for (let i=0; i<grid.length; i++) {
     const u = (i%(n+1)/n-.5)*w, v = (Math.floor(i/(n+1))/n-.5)*h;
-    const [px,py] = project(grid[i][0],grid[i][1]);
+    const pair=grid[i];
+    if (!Array.isArray(pair) || !Number.isFinite(pair[0]) || !Number.isFinite(pair[1]) || Math.abs(pair[1])>90) return null;
+    const [px,py] = project(pair[0],pair[1]);
     if (!Number.isFinite(px) || !Number.isFinite(py)) return null;
     points.push([u,v,px,py]);
     x+=px; y+=py; ax+=px*u; ay+=py*u; bx+=px*v; by+=py*v; s+=u*u; t+=v*v;
@@ -29,7 +32,7 @@ export function imageTransform(image, project) {
 }
 
 export function imagePixel(image,transform,x,y) {
-  if (!transform?.aligned) return null;
+  if (!transform?.aligned || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   const [u,v] = transform.skyToPx(x,y).map(Math.floor);
   if (u<0 || v<0 || u>=image.width || v>=image.height) return null;
   const i=v*image.width+u;

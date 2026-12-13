@@ -6,6 +6,7 @@ import { renderChart } from "./charts.js";
 import { measurementWindow } from "./measurement-window.js";
 import { bindPixels } from "./scene-view.js";
 import { sceneWindow } from "./scene-window.js";
+import { nativeLayer } from "./exposure-layer.js";
 import { createSurveyTool } from "./survey-tool.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, investigationTarget, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
@@ -56,17 +57,11 @@ const measurements = measurementWindow({
 const surveys = createSurveyTool({ client, state, sky, openPanel, fieldCenter, download, stopPlayback,
   openField: (ra, dec) => openRecord("field", null, { field: { ra, dec, radius: .05 } }) });
 
-const scenes = sceneWindow({ state, matches, onOpen: () => openPanel("none"), select(id) {
+const native = nativeLayer({ sky,client,state,matches,root:$("native-layer"),inspect:id=>select("observation",id) });
+const scenes = sceneWindow({ state, matches, current:native.current, probe:native.point, onOpen: () => openPanel("none"), select(id) {
   const m = list(state.doc?.measurements).find(row => row.obs_id === id && matches(row));
   if (!m?.local_scene?.stamp) return;
-  stopPlayback();
-  clearFinding();
-  state.frame = epochs().find(e => e.observations.some(o => o.obs_id === id))?.id || null;
-  setPlane(exposurePlane(m.wavelength_um, m.detector, state.wavelengths), {silent:true});
-  state.selection = {kind:"observation",id};
-  openTrace("observation",id,{push:true});
-  followEpochInTwin();
-  renderVisuals();
+  select("observation",id,{keepPanel:true});
 } });
 
 function changeChart(kind, series = "") {
@@ -153,6 +148,7 @@ async function applyUrl(parsed, { initial = false, fromHistory = false, report =
     state.tab = parsed.tab || "answer";
     state.selection = parsed.selection || null;
     state.frame = parsed.frame || null;
+    if (state.selection?.kind === "observation" || state.frame) native.image();
     state.trace = []; state.traceIndex = -1;
     if (state.selection) openTrace(state.selection.kind, state.selection.id, { push: false });
     if (state.compare) openTrace("compare", `${state.compare.a}..${state.compare.b}`, { push: false, request: () => client.get("/compare", { params: state.compare }) });
@@ -609,12 +605,24 @@ function selectVisible() {
   onRegion(sky.within([[g.left, g.top], [g.right, g.top], [g.right, g.bottom], [g.left, g.bottom]]), null, "visible area");
 }
 
-function select(kind, id) {
+function select(kind, id, {keepPanel=false}={}) {
   clearFinding();
   state.selection = { kind, id };
+  if (kind === "observation") {
+    stopPlayback();
+    const epoch = epochs().find(e => e.observations.some(o => o.obs_id === id));
+    const m = epoch?.observations.find(o => o.obs_id === id);
+    if (m) {
+      state.frame = epoch.id;
+      state.frameIds = [...frameIds()];
+      setPlane(exposurePlane(m.wavelength_um, m.detector, state.wavelengths), {silent:true});
+      native.image();
+      followEpochInTwin();
+    }
+  }
   if (kind === "source") state.chart = "spectrum";
   openTrace(kind, id, { push: true });
-  openPanel("investigations");
+  if (!keepPanel) openPanel("investigations");
   renderVisuals();
   if (!isVisible(state.selection)) announce("Selected record is hidden by the current filters; see the filter notice.");
 }
@@ -685,6 +693,7 @@ function toggleSeparate() {
 
 function setPlane(value, { silent = false } = {}) {
   if (!Number.isInteger(value)) return;
+  if (!silent && value!==state.plane) native.mosaic();
   state.plane = Math.max(1, Math.min(102, value));
   const p = planeInfo(state.plane, state.wavelengths);
   $("plane-prev").disabled = state.plane === 1;
@@ -773,6 +782,7 @@ function stopPlayback(reason) {
   clearTimeout(state.timer);
   state.timer = null;
   state.playing = false;
+  state.playRevision = (state.playRevision||0)+1;
   $("play").innerHTML = svg("play");
   $("play").setAttribute("aria-label", "Play real epochs");
   if (reason) announce(`Playback paused (${reason}).`);
@@ -784,17 +794,21 @@ function play() {
   const eps = epochs();
   if (eps.length < 2) return;
   state.playing = true;
+  const revision=state.playRevision=(state.playRevision||0)+1;
   $("play").innerHTML = svg("pause");
   $("play").setAttribute("aria-label", "Pause playback");
   const direction = Number($("time-direction").value);
   const end = direction === 1 ? eps.length - 1 : 0;
   let i = eps.findIndex((e) => e.id === state.frame);
   if (i < 0 || i === end) i = direction === 1 ? 0 : eps.length - 1;
-  const step = () => {
-    if (!state.playing) return;
+  const step = async () => {
+    if (!state.playing || revision!==state.playRevision) return;
     setEpoch(i);
     if (i === end) return stopPlayback("end of the recorded epochs");
     const next = i + direction;
+    native.preload(eps[next]);
+    await native.ready();
+    if (!state.playing || revision!==state.playRevision) return;
     state.timer = setTimeout(() => { i = next; step(); }, dwell(eps, Math.min(i, next), state.spacing, state.speed));
   };
   step();
@@ -1348,6 +1362,7 @@ function twinContext() {
 let twinKey = null;
 function renderVisuals() {
   state.frameIds = [...frameIds()];
+  native.sync();
   drawMap();
   renderStrip();
   renderRibbon();
@@ -1807,7 +1822,7 @@ async function showPreview(sha) {
 }
 
 function bind() {
-  bindPixels($("record"), () => state.doc, scenes.open);
+  bindPixels($("record"), () => state.doc, scenes.open, native.point);
   bindDive();
   document.addEventListener("click", (e) => {
     const ov = e.target.closest("[data-overlap]");
@@ -1911,7 +1926,14 @@ function bind() {
   $("play").onclick = play;
   $("epoch-prev").onclick = () => { stopPlayback(); setEpoch(Math.max(0, epochs().findIndex((x) => x.id === state.frame) - 1), { push: true }); };
   $("epoch-next").onclick = () => { stopPlayback(); setEpoch(epochs().findIndex((x) => x.id === state.frame) + 1, { push: true }); };
-  $("show-all").onclick = () => { stopPlayback(); state.frame = null; $("epoch-match-result").textContent = ""; syncUrl(true); renderVisuals(); };
+  $("show-all").onclick = () => {
+    stopPlayback();
+    state.frame = null;
+    native.mosaic();
+    $("epoch-match-result").textContent = "";
+    syncUrl(true);
+    renderVisuals();
+  };
   $("time-direction").onchange = () => { if (state.playing) { stopPlayback(); play(); } };
   $("epoch-format").onchange = () => {
     const format = $("epoch-format").value;
