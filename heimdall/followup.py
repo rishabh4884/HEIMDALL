@@ -91,7 +91,7 @@ def propose(result: dict, service=None) -> list[dict]:
                      calibration_artifact="The same change appears in field stars.")
         why.append("Repeated samples in the same band can separate brightness changes from wavelength and calibration effects.")
     if tests:
-        available = selection.get("n_available")
+        available = selection.get("n_timed_unique", selection.get("n_available"))
         selected = selection.get("n_selected", len(result.get("measurements") or []))
         no_more = available is not None and selected >= available
         cap = min(64, n_now * 2)

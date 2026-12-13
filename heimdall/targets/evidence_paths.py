@@ -92,7 +92,12 @@ def evidence_paths(result: dict) -> list[dict]:
         add("blind", "Cross-check without a target prior", summary,
             "Inspect the closest peaks and neighbouring sources. This search uses the same pixels and cannot independently confirm the target.",
             "run", "Open the blind field", blind["run_id"])
-    exhausted = selection.get("n_selected") is not None and selection.get("n_available") == selection.get("n_selected")
+    if selection.get("n_missing_time") and not selection.get("n_timed_unique"):
+        add("missing_dates", "Exposure dates are missing",
+            f"{selection['n_missing_time']} archive rows lack a usable time.",
+            "Check the discovery metadata. Dated exposures are needed to place a moving target or compare visits.",
+            "provenance", "Inspect the selection record")
+    exhausted = selection.get("n_selected") is not None and selection.get("n_timed_unique", selection.get("n_available")) == selection.get("n_selected")
     if (not measured or exhausted) and not local:
         add("coverage", "Check the wider sky" if not measured else "All indexed exposures selected",
             "There are no measured images here." if not measured else "Raising the image cap alone cannot add observations in this selection.",

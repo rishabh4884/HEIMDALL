@@ -47,7 +47,7 @@ from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.0.3-provisional"
+TARGET_METHODS_VERSION = "targets-1.1.0-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 
@@ -75,43 +75,82 @@ def _val(o, key):
 
 def _obs_time(o) -> float:
     for k in ("mjd_avg_utc", "time_start_mjd"):
-        t = _val(o, k)
-        if t is not None:
-            return float(t)
+        try:
+            t = float(_val(o, k))
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if math.isfinite(t):
+            return t
     return math.inf
 
 
 def select_observations(observations: list, n_max: int, gap_days: float) -> tuple[list, dict]:
-    """Deterministic epoch-balanced selection: keep first and last epochs, spread picks over epochs and detectors.
+    """Fill a bounded, nested sample without looking at the target flux.
 
-    Per (epoch, detector) group the picks are evenly spaced in time. The rule is stated in the result so a
-    reader can see that the subset is not a random or cherry-picked sample.
+    Give every epoch a turn before returning to one. Within that constraint
+    prefer new detector groups, then spread repeats across the observed times.
+    Each prefix of the selection order is also the result at that smaller cap.
     """
-    obs = sorted(observations, key=lambda o: (_obs_time(o), o.obs_id))
-    epochs, idx = build_epochs([(o.obs_id, _obs_time(o)) for o in obs if math.isfinite(_obs_time(o))], gap_days)
-    groups: dict[tuple[int, str], list] = {}
-    for o in obs:
-        e = idx.get(o.obs_id)
-        if e is None:
+    unique = {}
+    invalid = 0
+    for o in observations:
+        t = _obs_time(o)
+        if not math.isfinite(t):
+            invalid += 1
             continue
-        groups.setdefault((e, str(_val(o, "detector"))), []).append(o)
-    keys = sorted(groups)
-    if not keys:
-        return [], {"rule": "no observation has a usable time", "n_groups": 0}
-    if len(keys) > n_max:  # more (epoch, detector) groups than the budget: thin evenly, always keeping the first and last
-        pick = sorted({int(round(i)) for i in np.linspace(0, len(keys) - 1, n_max)})
-        keys = [keys[i] for i in pick]
-    per = max(1, n_max // len(keys))
+        # Archive mirrors may repeat an exposure. Never count an ID twice.
+        key = (t, str(_val(o, "detector")), str(_val(o, "release")))
+        if o.obs_id not in unique or key < unique[o.obs_id][0]:
+            unique[o.obs_id] = (key, o)
+    obs = sorted((key[0], o.obs_id, key[1], o) for key, o in unique.values())
+    epochs, index = build_epochs([(oid, t) for t, oid, _, _ in obs], gap_days)
+    groups = {}
+    for t, oid, det, o in obs:
+        groups.setdefault((index[oid], det), []).append((t, oid, o))
+
+    groups_used = {k: [] for k in groups}
+    epoch_times = {e.index: [] for e in epochs}
+    detector_n = {}
+    mid = {e.index: (e.mjd_start+e.mjd_end)/2 for e in epochs}
+    nearest = {e.index: 0. for e in epochs}
     chosen = []
-    for k in keys:
-        g = groups[k]
-        if len(g) <= per:
-            chosen += g
+    for _ in range(min(n_max, len(obs))):
+        def priority(key):
+            e, det = key
+            # Start with the earliest epoch, then repeatedly fill the largest gap.
+            return (len(groups_used[key]), len(epoch_times[e]), -nearest[e], detector_n.get(det, 0), e, det)
+        k = min((k for k in groups if len(groups_used[k]) < len(groups[k])), key=priority)
+        e, det = k
+        rows = groups[k]
+        times = epoch_times[e]
+        if not times:
+            first = rows[-1] if e == len(epochs) - 1 and e else rows[0]
+            for i in nearest:
+                dist = abs(mid[i] - mid[e])
+                nearest[i] = min(nearest[i], dist) if chosen else dist
         else:
-            chosen += [g[i] for i in sorted({int(round(i)) for i in np.linspace(0, len(g) - 1, per)})]
-    chosen = sorted(chosen, key=lambda o: (_obs_time(o), o.obs_id))[:n_max]
-    return chosen, {"rule": "epoch-balanced: epochs are gaps > %.1f d; per (epoch, detector) group evenly spaced picks; first and last epoch kept" % gap_days,
-                    "n_epochs_available": len(epochs), "n_groups": len(keys), "picks_per_group": per, "n_selected": len(chosen), "n_available": len(obs)}
+            used = set(groups_used[k])
+            # Actual elapsed time matters when many exposures are tightly clustered.
+            first = min((r for r in rows if r[1] not in used),
+                        key=lambda r: (-min(abs(r[0]-t) for t in times), r[0], r[1]))
+        t, oid, o = first
+        chosen.append(o)
+        groups_used[k].append(oid)
+        times.append(t)
+        detector_n[det] = detector_n.get(det, 0) + 1
+    counts = [len(ids) for ids in groups_used.values() if ids]
+    order = [o.obs_id for o in chosen]
+    chosen.sort(key=lambda o: (_obs_time(o), o.obs_id))
+    return chosen, {
+        "rule": (f"Epochs split at gaps over {gap_days:g} days. Cover epochs from the ends inward, balance detector groups, "
+                 "then fill remaining slots using the time separation within each epoch. No flux or target name enters selection."),
+        "budget": n_max, "n_available": len(observations), "n_timed_unique": len(obs), "n_missing_time": invalid,
+        "n_duplicate_ids": len(observations) - len(obs) - invalid,
+        "n_epochs_available": len(epochs), "n_epochs_selected": sum(bool(t) for t in epoch_times.values()),
+        "n_groups_available": len(groups), "n_groups": len(counts), "n_selected": len(chosen),
+        "picks_per_group": counts[0] if len(set(counts)) == 1 else None, "priority_order": order,
+        "groups": [{"epoch": e, "detector": det, "n_available": len(rows), "obs_ids": groups_used[e, det]}
+                   for (e, det), rows in sorted(groups.items())]}
 
 
 def coordinate_only_reference(spec, failed_ref):
@@ -309,6 +348,9 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     selected, rule = select_observations(list(disc.observations), opts.max_observations, config.temporal.epoch_gap_days)
     result["coverage"] = _coverage_summary(list(disc.observations), selected, config.temporal.epoch_gap_days)
     result["selection"] = rule
+    if not selected:
+        return _finish(result, created, "COMPLETED", "LIMITED_BY_DATA",
+                       "The archive listed exposures but none has a usable time within this request.", settings, opts, store)
     # 3. cutout geometry --------------------------------------------------------------------
     cen, size, t_mid, span_deg = cutout_geometry(spec, ref, opts, selected)
     result["cutout"] = {"center_ra_deg": cen.ra_deg, "center_dec_deg": cen.dec_deg, "center_mjd": t_mid, "size_deg": size,

@@ -612,6 +612,9 @@ body.survey-window { overflow: auto; }
 .survey-legend { position: absolute; top: 67px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; padding: 4px 10px;
   background: #101322eb; border-radius: 4px; font-size: .76rem; color: var(--point); white-space: nowrap; pointer-events: none; }
 .survey-legend span:first-child { color: #91d7ff; }
+.survey-legend [data-gaia-key] { color: #ecc1ff; }
+.record-detail meter { accent-color: var(--accent); width: 46px; vertical-align: middle; }
+.record-detail meter::-webkit-meter-optimum-value { background: var(--accent); }
 @media (min-width: 975px) { [data-panel=surveys] .survey-legend { left: calc(50% - 220px); } }
 @media (max-width: 974px) { [data-panel=surveys] .survey-legend { display: none; } }
 @media (max-width: 460px) { .survey-legend { font-size: .68rem; gap: 7px; } }

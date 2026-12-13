@@ -19,7 +19,12 @@ The five targets are configuration (`targets/registry.py`), not code paths: a co
    Radial velocity is assumed 0 (stated). NASA's WISE 0855 coordinate is *not* assumed current: `seed_position_epoch_check` infers which epoch
    it corresponds to from the CatWISE proper motion and says so as an inference.
 3. **Discovery** (via the data service, `docs/DATA_SERVICE.md`: the analysis reads the verified local store; workers use IRSA SIA2 for current DR1/QR3, bounded fallback to IRSA TAP `spherex.plane`; the route used is saved in `discovery.route`), **selection** (`select_observations`): deterministic, epoch-balanced, per-detector, bounded by
-   `--max-observations`; first and last epochs kept. The rule and the counts of what was *not* selected are in the result.
+   `--max-observations`. The first two slots cover the earliest and latest available epochs. Additional slots cover the largest
+   remaining gaps between epoch midpoints, then balance visits across detector groups and spread repeats over time.
+   Each dated exposure ID gets one turn at most. For a fixed discovery list, every larger budget keeps the smaller sample
+   and fills all available slots. The cutout centre can move when the sample changes. The evidence inspector shows the
+   selection order, unused rows and per-epoch allocation separately from measured exposures. Wavelength, target flux and
+   image quality are unknown at selection time. More visits can still sample different wavelengths or miss the source.
 4. **Retrieval**: IRSA cutout service, cutout side `max(spec, 2 × motion span + 0.04°)` ≤ 0.3°, cache-first, resumable, time-budgeted
    (`--max-seconds`; PARTIAL if exceeded). The cache key includes the cutout centre/size and the archive path (release/version).
 5. **Per-image measurement** (`measure.py`): ePSF forced photometry at the expected position; free-position PSF centroid with sky covariance;

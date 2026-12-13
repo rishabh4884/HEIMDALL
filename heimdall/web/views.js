@@ -62,7 +62,7 @@ export function answerPage(state) {
       ${stack([action("Open the latest usable result", "version", latestUsable)])}` : ""}
     ${failedAttempt ? group("Latest attempt (did not replace this result)", para(`${attempt.investigation_id}: ${label(attempt.status?.execution)}. ${attempt.status?.reason || ""}`) +
       stack([action("Inspect the latest attempt", "version", attempt.investigation_id, "Separate from the usable result")])) : ""}
-    ${facts([["Observations measured", doc.coverage?.n_measured], ["Epochs", doc.coverage?.n_epochs], ["Reference", doc.reference?.catalogue], ["Saved", doc.created_at?.slice(0, 19)?.replace("T", " ")], ["Data origin", doc.data_origin]])}
+    ${facts([["Observations measured", doc.coverage?.n_measured], ["Epochs available", doc.coverage?.n_epochs], ["Epochs selected", doc.selection?.n_epochs_selected], ["Reference", doc.reference?.catalogue], ["Saved", doc.created_at?.slice(0, 19)?.replace("T", " ")], ["Data origin", doc.data_origin]])}
     ${doc.investigation_id ? group("Next", stack([action("Evidence behind this answer", "tab", "evidence"), action("Competing hypotheses and patterns", "tab", "deeper"),
       action("Download readable report (.md)", "export", "md"), action("Download structured report (.json)", "export", "json"),
       ...((doc.target?.target_id || state.record?.kind === "target") && doc.discovery?.source_id !== "local-fits" && !synthetic ? [action("Prepare a new run of this target", "submit-target", doc.target?.target_id || state.record?.id, "Explicit: may queue archive work")] : [])])) : ""}`;
@@ -99,7 +99,7 @@ function motionJourney(doc, head) {
       ${h(fit.total.toFixed(1))}″ per year; ${h(catName)} predicts ${h(cat.total.toFixed(1))}″ per year. ${agrees ? "The two agree within the stated uncertainties." : `Headline verdict: ${h(label(head?.claim_type || "not available"))}.`}</p>
     <p class="journey-caveat">Provisional: method not yet validated on real data. Angular motion only; see “What this does not establish” below.</p>
     <ol class="journey-steps">
-      ${step(1, "Real SPHEREx observations", `${h(number(cov.n_measured, 0))} measured observations in ${h(number(cov.n_epochs, 0))} epochs (MJD ${h(number(cov.mjd_min, 1))}–${h(number(cov.mjd_max, 1))}), each traceable to its archive product.`, `<button type="button" class="text-button" data-action="tab" data-id="evidence">Open the evidence</button>`)}
+      ${step(1, "Real SPHEREx observations", `${h(number(cov.n_measured, 0))} measured exposures. The archive search spans ${h(number(cov.n_epochs, 0))} epochs (MJD ${h(number(cov.mjd_min, 1))}–${h(number(cov.mjd_max, 1))}).`, `<button type="button" class="text-button" data-action="tab" data-id="evidence">Open the evidence</button>`)}
       ${step(2, "Measured motion", `Fitted ${h(number(fit.east, 2))} ± ${h(number(fit.sigma_east, 2))}″/yr east and ${h(number(fit.north, 2))} ± ${h(number(fit.sigma_north, 2))}″/yr north from ${h(m.n_usable)} usable images in ${h(m.n_epochs)} fit epochs. ${h(stationaryTest)}`, `<button type="button" class="text-button" data-action="chart" data-id="motion">Show the motion chart</button>`)}
       ${step(3, `${catName} comparison`, `Catalogue proper motion ${h(cat.total.toFixed(2))}″/yr. The catalogue model is ${Number.isFinite(pCat) && Number.isFinite(thr) ? `${pCat < thr ? "not rejected" : "rejected"} (${h(pCat.toFixed(1))}σ against a ${h(thr)}σ threshold)` : "compared in the gated claim"}.`)}
       ${step(4, "Qualified conclusion", `${h(head?.statement || "The gated headline claim is loading.")}`)}
@@ -146,6 +146,38 @@ export function regionBlock(state) {
     ${r.items.length > 200 ? para(`${r.items.length - 200} more not listed.`) : ""}</section>`;
 }
 
+export function samplingView(doc) {
+  const s = doc.selection, coverage = doc.coverage;
+  if (!s || !finite(s.n_selected) || !finite(s.n_available)) return "";
+  const groups = list(s.groups);
+  const counts = `${s.n_available} listed · ${s.n_selected} selected` +
+    (finite(coverage?.n_measured) ? ` · ${coverage.n_measured} measured` : "");
+  const excluded = [s.n_duplicate_ids && `${s.n_duplicate_ids} duplicate ${s.n_duplicate_ids === 1 ? "entry" : "entries"}`,
+    s.n_missing_time && `${s.n_missing_time} ${s.n_missing_time === 1 ? "entry" : "entries"} without dates`].filter(Boolean);
+  const byEpoch = new Map();
+  for (const row of groups) {
+    if (!byEpoch.has(row.epoch)) byEpoch.set(row.epoch, []);
+    byEpoch.get(row.epoch).push(row);
+  }
+  const dates = list(coverage?.epochs);
+  const recorded = new Map([...list(doc.products), ...list(doc.measurements)].map(row => [row.obs_id, row]));
+  const rows = [...byEpoch].map(([index, entries]) => {
+    const start = dates.find(e => e.index === index)?.mjd_start;
+    const ids = entries.flatMap(e => list(e.obs_ids));
+    const total = entries.reduce((n,e) => n + e.n_available, 0);
+    return [finite(start) ? number(start, 2) : `Epoch ${index+1}`,
+      entries.map(e => `D${h(e.detector)} · ${list(e.obs_ids).length}/${e.n_available}`).join("<br>"),
+      `<meter min="0" max="${total}" value="${ids.length}" aria-label="Selected fraction"></meter> ${ids.length}/${total}`];
+  });
+  const info = para(s.rule) + (excluded.length ? para(`Skipped ${excluded.join(" and ")}.`) : "") +
+    (rows.length ? table(["Start MJD","Selected / listed","Epoch total"], rows) : "") +
+    (list(s.priority_order).length ? details("Selection order", stack(s.priority_order.map((id,i) => {
+      const row = recorded.get(id), name = `${i+1} · ${id}`;
+      return row ? obsAction(id, name, row.status ? label(row.status) : "Product only") : para(`${name} · Unavailable`);
+    }))) : "");
+  return group("Exposure selection", para(counts) + details("How visits and detectors were sampled", info));
+}
+
 export function evidencePage(state, matches) {
   const doc = state.doc || {};
   const rows = list(doc.measurements || doc.observations || state.coverage?.observations);
@@ -153,6 +185,7 @@ export function evidencePage(state, matches) {
   const manifest = doc.input_manifest?.manifest_id;
   const claims = list(state.claims?.claims);
   return `${regionBlock(state)}
+    ${samplingView(doc)}
     ${claims.length ? group("Claims (gated)", table(["Analysis", "Claim type", "Strength", "Gate"], claims.map((c) =>
       [h(label(c.analysis)), `<button type="button" class="text-button" data-action="claim" data-id="${h(c.claim_id)}">${h(c.claim_type)}</button>`, h(label(c.strength || "—")), c.gate?.passed ? "passed" : `failed: ${h(list(c.gate?.failed_required).join(", "))}`]))) : ""}
     ${list(doc.evidence).length ? group("Evidence records", (archivedCoordinateFit(doc) ? para("Archived evidence. Catalogue motion comparisons in this version assumed a fixed coordinate. The current claim uses the measured positions only.") : "") + table(["Evidence", "Statement", "Group"], doc.evidence.map((e) =>
