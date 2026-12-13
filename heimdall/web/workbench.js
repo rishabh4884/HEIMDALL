@@ -147,7 +147,9 @@ async function applyUrl(parsed, { initial = false, fromHistory = false, report =
       const version = parsed.record.id;
       try {
         const automatic = parsed.review.startsWith("auto:");
-        report ??= await client.get(automatic ? `/investigations/${version}/exposure-review` : `/exposure-reviews/${parsed.review}`);
+        report ??= automatic
+          ? await client.get(`/investigations/${version}/exposure-review`, { params: { method: parsed.review.slice(5) } })
+          : await client.get(`/exposure-reviews/${parsed.review}`);
         if (request !== viewRequest || state.doc?.investigation_id !== version) return false;
         if (report.investigation_id !== version || reviewKey(report) !== parsed.review) throw new Error("The linked review belongs to a different investigation or method version.");
         const flag = parsed.selection?.kind === "observation" && reportFinding(report, state.doc, parsed.selection.id);

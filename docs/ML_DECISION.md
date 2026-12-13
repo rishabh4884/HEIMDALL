@@ -1,4 +1,8 @@
-# Machine learning: evaluated, not adopted (yet)
+# Machine learning decisions
+
+Deep Dive uses field-specific regression for **exploratory image quality review**. See the nested holdouts below. The restrictions on astrophysical classification, variability ranking, detection claims and attention scores remain in force.
+
+## Original classification decision
 
 Decision date: 2026-10-29. Status: **not justified with current evidence**.
 
@@ -63,3 +67,29 @@ instead. The conditions in the previous section still apply before any real-data
 For each signal shape and amplitude, the benchmark applies a two-sided exact binomial test to the counts of injections recovered by only one method. Holm correction covers all eight settings. At 5% sinusoidal amplitude, ML alone recovered 15 injections and scaled chi-square alone recovered 44 of the 400 injections (adjusted p = 0.0016). The scaled chi-square method also recovered more at 10% amplitude for both signal shapes after adjustment. These results apply to the specified simulated population.
 
 The drift diagnostic excludes each training point from its own fifth-neighbour distance. The stress case now doubles the configured noise factor from 1.3 to 2.6. In the reference run, 0 of 200 baseline controls and 92 of 200 shifted controls exceeded the training 99th percentile. The earlier 23% figure used a shift to 2.0. Training scales still use all training controls. Each test sample is independent of the training set.
+
+## Local fit-quality prediction, December 2026
+
+A high reduced χ² can mean that a source is hard to describe with the point-spread function. Bright objects also show small modelling errors very clearly. Deep Dive uses the other stars on each exposure to check whether a target looks unusual at its signal-to-noise. The result changes review order only. It never alters photometry, detection significance, hypotheses, alert priority or source identity.
+
+### Review method 2
+
+* Require distinct Gaia IDs, an independent exposure, positive fit statistics, S/N ≥ 3 and no recorded saturation or nonlinear flags. Keep the target and its own Gaia identity out of training. Exclude points rejected by the saved light curve from target ranking. Match stars on the same exposure within half the narrower band width and a factor of three in S/N.
+* The reference prediction uses the median reduced χ² of the three closest stars in log S/N. Two alternatives use the median log reduced χ² of all eligible peers, either directly or after transporting each value to the target log S/N with a common slope. One fit per detector, release and pipeline version uses the median of within-exposure slopes between same-band stars separated by at least a factor of 1.2 in S/N. Each pair contributes its median over exposures once. The slope spans zero to two. At least six distinct pairs are required for a fitted slope.
+* Hold one star out of every image in a group, refit, and predict its log reduced χ² from the remaining peers. Compare median absolute errors within each held star, then take their median across stars. Alternative predictions need at least two scored images, six scored stars and twelve predictions. Adopt the slope only with at least 10% lower error than both baselines and wins over both for a strict majority of stars. Otherwise the all-peer median needs the same margin and majority over the three nearest. Retain the nearest comparison when support or gains fall short. Scores shown in the interface serve model selection.
+* Require peers spanning the target S/N before applying either alternative or flagging a fit. A one-sided comparison retains its raw ratio and threshold result. A flag needs at least twice the selected prediction and a fit above all three nearest stars. These cuts are exploratory.
+* An independent check compares each star's fit to its own median log fit on at least two other images of the same detector, release and pipeline version within a factor of two in S/N. Require five such stars to display a result. Highlight a median ratio ≥ 2 with at least 75% of the stars higher. Wavelength, stellar colours, spatially varying backgrounds and crowding can contribute. Inspect the actual frames before interpreting a shared change. A poorly measured target can still have useful surrounding stars.
+* Automatic links preserve `exposure-review/1` via `?method=exposure-review/1`. New automatic and requested reviews use `exposure-review/2`. Requested snapshots retain their original inputs and scope.
+
+### Independent check of the selection procedure
+
+Reproduce the synthetic part with `PYTHONPATH=. python3 scripts/validate_fit_model.py --trials 100 --seed 903843`. Add `--directory PATH` for a directory of investigation JSON files, one record per field. Each outer fold removes a star before all inner model selection and scoring for its group. Repeated observations of that star stay together. The result estimates transfer to another local star in the same exposures. It cannot establish transfer to new fields or performance on astrophysical classes.
+
+| Synthetic field, 100 trials each | Profiles | No comparison | Median per-star absolute log error, nearest → selected | Review flags, old → new |
+| --- | ---: | ---: | ---: | ---: |
+| Flat relation | 7,000 | 40 | 0.118 → 0.111 | 0 → 0 |
+| Shared slope | 7,000 | 33 | 0.205 → 0.120 | 152 → 6 |
+| Changing slopes | 7,000 | 13 | 0.161 → 0.155 | 83 → 13 |
+| Sparse | 1,500 | 626 | 0.112 → 0.112 | 0 → 0 |
+
+The local SPHEREx trial used 16 requested observations per field for NASA-01 through NASA-05 and three independent ICRS positions in degrees, (150.1, 2.2), (359.98, 28.4) and (71.733, −71.862). One requested NASA-02 product returned HTTP 422. These data are local and may differ on a later archive query. Of 827 control profiles, 163 lacked three peers. The other 664 represented 58 stars. The procedure kept 554 nearest predictions, selected 94 all-peer medians and 16 trend predictions. Only 526 had peers spanning the tested S/N. Flags fell from 95 to 84, with unknown astrophysical truth. The median error across stars was unchanged at 0.576. The mean per-star error was 0.915 for nearest, 0.879 for all peers and 0.898 for the selected method. **No overall real-data advantage over both baselines is established.** None of the six eligible actual target fits needed an alternative prediction. Local selection remains advisory. Changing the support rule also changes the flag count, so the difference cannot be credited to regression alone.

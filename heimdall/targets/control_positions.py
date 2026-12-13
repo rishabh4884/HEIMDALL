@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from ..context import CachedService
 from ..context.gaia import GAIA_ENDPOINTS, GaiaCatalogue
+from .control_series import gaia_id
 from .measure import reference_from_star
 
 
@@ -31,11 +32,11 @@ def control_positions(doc, exposure, settings):
     """Prefer the recorded fit coordinate. Reconstruct older positions only from the original query and source ID."""
     mjd = exposure.get("mjd")
     controls = exposure.get("control_fluxes") or []
-    ids = Counter(str(c.get("gaia_source_id") or "") for c in controls)
+    ids = Counter(gaia_id(c.get("gaia_source_id")) for c in controls)
     positions = []
     stars = None
     for c in controls:
-        sid = str(c.get("gaia_source_id") or "")
+        sid = gaia_id(c.get("gaia_source_id"))
         if not sid or ids[sid] != 1 or not _finite(mjd):
             continue
         p = c.get("fit_position")
