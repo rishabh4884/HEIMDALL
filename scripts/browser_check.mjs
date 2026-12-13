@@ -846,6 +846,34 @@ try {
     assert(await evaluate(`return document.querySelector('[name="twin-a"]').value === "${before}" && document.querySelector('[name="twin-b"]').value === "${after}"`), "the pair changed when loaded");
     assert(posts.length === initialPosts, "automatic inspection issued a POST");
   });
+  await check("Deep Dive follows repeated field stars when no target fit qualifies", async () => {
+    const before = posts.length;
+    await go("/?target=NASA-04");
+    await click('button[data-panel="deep-dive"]');
+    await waitFor('document.querySelector("#auto-review")?.textContent.includes("Repeated stars checked")');
+    await dragToSky("#auto-review [data-dive-key]");
+    await waitFor('document.querySelector("#comparison-info")?.textContent.includes("largest field ratios")');
+    assert((await text("#finding-readout")).includes("Repeated field stars"), "lost the field diagnostic");
+    await click(".comparison-choices button");
+    assert((await text("#comparison-info")).includes("ln(fit ratio)"), "missing repeated-star comparison");
+    await click("#finding-report");
+    await waitFor('document.querySelector(".field-checks")');
+    await click(".field-check summary");
+    await evaluate('document.querySelector(".field-checks").scrollIntoView({block:"start"})');
+    await waitFor('document.querySelector(".field-check svg").getBoundingClientRect().width > 100');
+    assert(await evaluate('return document.querySelector(\'[data-action="review-field-pair"] span\').getBoundingClientRect().width > 150'), "action label collapsed");
+    await sleep(180);
+    await shot("field-star-test");
+    await click('[data-action="review-field-pair"]');
+    await waitFor('document.querySelector(".workspace").dataset.panel === "twin"');
+    const pair = await evaluate(`return [...document.querySelectorAll('[name="twin-a"],[name="twin-b"]')].map(s=>s.value)`);
+    assert(pair.join(",") === "2026W09_2A_0503_1D5,2026W11_1A_0042_1D5", "field comparison lost its reference");
+    const link = await evaluate("return location.pathname + location.search");
+    assert(new URL(link, BASE).searchParams.get("review") === "auto:exposure-review/2", "wrong automatic method");
+    await go(link);
+    await waitFor('document.querySelector(".workspace").dataset.panel === "twin"');
+    assert(posts.length === before, "field test changed state");
+  });
   if (WRITES) await check("a requested review reopens across targets and reloads with its exact method and scope", async () => {
     await go("/?target=NASA-02");
     await click('button[data-panel="deep-dive"]');

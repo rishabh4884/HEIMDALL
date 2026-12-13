@@ -1,4 +1,4 @@
-import { comparisonStars, firstReviewExposure, reportFinding, reviewScopes, pinnedQuery, reviewFindings, savedPins, savePin } from "./deep-dive.js";
+import { comparisonStars, firstReviewExposure, reportFinding, reviewScopes, reviewStars, pinnedQuery, reviewFindings, savedPins, savePin } from "./deep-dive.js";
 import { belongsToRegion, directoryMatch, outlineCamera } from "./directory.js";
 import { SkyMap, deltaRA } from "./sky.js";
 import { wavelengths, equatorialToGalactic } from "./hips.js";
@@ -875,7 +875,9 @@ function renderReviewShelf() {
     const flagged = fit.ranked.filter(x => x.flagged).length;
     const lines = [fit.ranked.length ? `${fit.ranked.length} of ${report.n_exposures} image fits compared with local stars · ${flagged} flagged.` :
       `None of the ${report.n_exposures} exposures qualified for an image-fit comparison.`];
-    if (gap.to_obs) lines.push(`Longest gap in fitted motion: ${gap.gap_days.toFixed(1)} days.`);
+    const checks = list(fit.learning?.field_checks);
+    if (checks.length) lines.push(`Repeated stars checked in ${checks.length} images · ${checks.filter(c => c.flagged).length} shared shifts.`);
+    if (gap.to_obs) lines.push(`Longest gap in fitted motion · ${gap.gap_days.toFixed(1)} days.`);
     const key = "auto:" + version;
     diveEntries.set(key, { report });
     const hasEvidence = firstReviewExposure(report);
@@ -954,7 +956,11 @@ async function launchReview(ref, obsId = null, compare = false, reportOnly = fal
     const flag = obs ? reportFinding(report, doc, obs) : null;
     const view = flag ? parse(flagQuery(flag, doc)) : { record: { kind: "version", id: report.investigation_id }, tab: "deeper", camera: doc === state.doc ? sky.view : null };
     view.review = reviewKey(report);
-    if (compare) view.twin = { a: report.motion_sampling.from_obs, b: report.motion_sampling.to_obs };
+    if (compare === "field") {
+      const reference = list(report.image_fit?.learning?.field_checks).find(c => c.obs_id === obs)?.reference_image;
+      if (!reference) return;
+      view.twin = { a: reference.obs_id, b: obs };
+    } else if (compare) view.twin = { a: report.motion_sampling.from_obs, b: report.motion_sampling.to_obs };
     await restoreEntry({ query: serialize(view), sourceReport: report });
   } catch (e) { if (stillHere()) notice(describe(e).message, "error"); }
 }
@@ -1097,7 +1103,7 @@ async function restoreEntry(entry) {
 
 function showFinding(flag, report = null, controlId = null) {
   state.reviewFocus = { flag, frame: state.frame, report };
-  const fit = report?.image_fit?.ranked.find(row => row.obs_id === flag.id);
+  const fit = reviewStars(report, state.doc, flag.id);
   if (fit) {
     state.reviewFocus.controlId = fit.controls.some(c => c.gaia_source_id === controlId) ? controlId : null;
     loadComparisonStars(state.reviewFocus, fit);
@@ -1149,7 +1155,7 @@ async function loadComparisonStars(focus, fit) {
   markers.hidden = !count;
   $("frame-controls").hidden = !count || !focus.flag.anchor;
   $("comparison-info").textContent = error ? `Sky positions unavailable. ${error}` :
-    `${count} of ${stars.length} comparison stars located at the exposure date. Select a star for its fit.`;
+    `${count} of ${stars.length} comparison stars located at the exposure date. ${fit.field ? "Showing the largest field ratios." : "Select a star for its fit."}`;
   if (focus.controlId) showComparisonStar(stars.find(s => s.gaia_source_id === focus.controlId));
   positionFinding();
 }
@@ -1169,7 +1175,8 @@ function showComparisonStar(star) {
   }
   const p = star.position;
   const location = p ? `${p.origin}. RA ${p.ra_deg.toFixed(6)}°, Dec ${p.dec_deg.toFixed(6)}°.` : "No position available for this exposure.";
-  $("comparison-info").textContent = `Star ${star.letter} · Gaia DR3 ${star.gaia_source_id} · reduced χ² ${number(star.chi2_red)} · S/N ${number(star.snr)} · ${number(star.wavelength_um, 4)} µm. ${location}`;
+  const relative = finite(star.logRatio) ? ` · ln(fit ratio) ${number(star.logRatio, 3)}` : "";
+  $("comparison-info").textContent = `Star ${star.letter} · Gaia DR3 ${star.gaia_source_id} · reduced χ² ${number(star.chi2_red)}${relative} · S/N ${number(star.snr)} · ${number(star.wavelength_um, 4)} µm. ${location}`;
 }
 
 function frameComparisonStars() {
@@ -1716,9 +1723,9 @@ function runAction(el) {
     case "ranking-benchmark": return showRankingBenchmark();
     case "review-report": return launchReview(automaticReview.data, null, false, true);
     case "review-retry": return loadReviews(true);
-    case "review-exposure": case "review-compare": {
+    case "review-exposure": case "review-compare": case "review-field-pair": {
       const report = state.trace[state.traceIndex]?.data;
-      if (report?.investigation_id) return launchReview(report, id, kind === "review-compare");
+      if (report?.investigation_id) return launchReview(report, id, kind === "review-field-pair" ? "field" : kind === "review-compare");
       return;
     }
     case "system-status": return showSystem();

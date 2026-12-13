@@ -305,3 +305,29 @@ test("comparison markers keep Gaia IDs exact and reject coordinates from another
   assert.equal(comparisonStars(fit, result, "v", "other")[0].position, null);
   assert.equal(comparisonStars(fit, result, "old", "img")[0].position, null);
 });
+
+test("a field shift survives missing target fits and links the right Gaia stars", async () => {
+  const { firstReviewExposure, reviewStars, reportFinding } = await import("../heimdall/web/deep-dive.js");
+  const { localFitView, predictionDetails } = await import("../heimdall/web/fit-review.js");
+  const stars = [1, 2, 3, 4, 5].map(i => ({ star: ""+i, log_ratio: i / 2, references: ["other1", "other2"] }));
+  const doc = { investigation_id: "A", measurements: [{obs_id:"O", mjd: 64000,
+    control_fluxes: stars.map(s => ({gaia_source_id: "Gaia DR3 " + s.star}))}] };
+  const check = { obs_id: "O", stars, matched: 5, higher: 4, flagged: true, ratio: 2.2, detector: 4,
+    reference_image: { obs_id: "other1", shared: 5, matched_band: 1 } };
+  const report = { investigation_id: "A", image_fit: {ranked: [], learning: { field_checks: [check] }},
+    motion_sampling: { to_obs: "B" } };
+  assert.equal(firstReviewExposure(report), "O");
+  assert.match(reportFinding(report, doc, "O").detail, /4 of 5 stars/);
+  assert.deepEqual(reviewStars(report, doc, "O").controls.map(c => c.gaia_source_id), ["5", "4", "3"]);
+  assert.equal(reviewStars(report, {...doc, investigation_id: "Z"}, "O"), null);
+  check.flagged = false;
+  assert.equal(firstReviewExposure(report), "B");
+  delete report.motion_sampling;
+  assert.equal(firstReviewExposure(report), "O");
+  const html = localFitView(report.image_fit, doc);
+  assert.match(html, /1 matched in wavelength/);
+  assert.match(html, /data-action="review-field-pair" data-id="O"/);
+  assert.match(html, /2\.20×/);
+  assert.match(predictionDetails({bracketed:false, baseline_flagged:true}), /original threshold was crossed/);
+  assert.equal(localFitView({ranked:[]}, doc), "");
+});

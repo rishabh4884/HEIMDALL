@@ -690,3 +690,22 @@ body.survey-window { overflow: auto; }
 .omission-bar svg { width: 100%; height: 52px; display: block; stroke: none; }
 .omission-bar:focus-visible { outline-offset: -2px; }
 .omission-bar:hover { background: #353c56; }
+
+/* Deep Dive field diagnostics share the same log scale across exposures. */
+.field-checks { margin-block: 10px; }
+.field-scale { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px; color: var(--muted); font-size: .78rem; padding-bottom: 5px; }
+.field-check { padding-block: 4px; border-top: 1px solid var(--rule); }
+.field-check > button {
+  width: 100%; padding: 4px 2px; display: grid; grid-template-columns: auto minmax(44px, 1fr) auto;
+  gap: 5px; align-items: center; font: .79rem/1.35 var(--mono); text-align: left; border-radius: 4px;
+}
+.field-check > button:hover, .field-check > button:focus-visible { background: var(--accent-tint); }
+.field-check > button b { min-width: 6ch; text-align: right; color: var(--point); }
+.field-check > button > svg { display: block; width: 100%; height: 20px; overflow: visible; stroke: none; }
+.field-check line { stroke: var(--rule); stroke-width: 1.5; }
+.field-check .twice { stroke: var(--muted); stroke-dasharray: 3 3; stroke-width: 1; }
+.field-check .level { stroke: var(--measure); stroke-width: 2; }
+.field-check circle { fill: var(--point); }
+.field-check > .record-detail { padding: 0 2px 2px; border: 0; }
+.field-check > .record-detail summary { font-size: .78rem; font-weight: 500; color: var(--muted); }
+.field-check .table-wrap { max-height: 15rem; }

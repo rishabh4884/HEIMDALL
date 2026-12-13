@@ -6,6 +6,7 @@ import { formatEpoch } from "./timeline.js";
 import { controlLink, fieldControlView } from "./field-controls.js";
 import { seriesEvidence } from "./variability-view.js";
 import { motionView } from "./motion-view.js";
+import { localFitView, predictionDetails } from "./fit-review.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -402,13 +403,16 @@ export function exposureReviewView(report, doc) {
     const flagged = fit.ranked.filter(x => x.flagged).length;
     const summary = fit.ranked.length ? `${fit.ranked.length} exposures have matching controls. ${flagged} crossed the exploratory review threshold.`
       : "No exposure qualified for a comparison. Expand the exposure list for the recorded reasons.";
+    const method = fit.learning ? "A flag requires peers spanning the target S/N, a fit worse than the nearest three and at least twice the predicted reduced χ². Expand a row for the prediction and controls." :
+      "The original review flagged fits above all three nearest stars in S/N and at least twice their median reduced χ².";
     output.push(group("Point-source image fits", para(summary) +
-      para("For each exposure, the model selects three Gaia stars closest in signal-to-noise within the same passband. It flags a target fit above all three controls and at least twice their median reduced χ².") +
-      para(fit.limitation) + fit.ranked.map(x => details(`${x.obs_id} · ${x.ratio.toFixed(2)}× control median${x.flagged ? " · flagged" : ""}`,
+      (fit.ranked.length ? para(method) + para(fit.limitation) : "") + fit.ranked.map(x => details(`${x.obs_id} · ${(x.review_ratio ?? x.ratio).toFixed(2)}× expected${x.flagged ? " · flagged" : x.bracketed === false ? " · one-sided" : ""}`,
+        predictionDetails(x) +
         facts([["Target reduced χ²", number(x.target_chi2_red, 3)], ["Target signal-to-noise", number(x.target_snr)], ["Eligible comparison stars", x.n_matched]]) +
         table(["Star", "Gaia DR3 source", "Signal-to-noise", "Wavelength (µm)", "Reduced χ²"], x.controls.map((c, i) => [String.fromCharCode(65 + i), h(c.gaia_source_id), number(c.snr), number(c.wavelength_um, 4), number(c.chi2_red, 3)])) +
         action("Show target and comparison stars", "review-exposure", x.obs_id))).join("") +
       (fit.skipped.length ? details(`Exposures without a comparison (${fit.skipped.length})`, table(["Exposure", "Reason"], fit.skipped.map(x => [skyButton(x.obs_id), h(x.reason)]))) : "")));
+    output.push(localFitView(fit, doc));
   }
   output.push(details("Method and source record", json({ version: report.method_version, investigation: report.investigation_id, scope: report.scope, review: report.review_id })));
   return output.join("");

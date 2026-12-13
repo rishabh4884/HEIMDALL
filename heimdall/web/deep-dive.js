@@ -87,28 +87,53 @@ export function savePin(storage, title, query) {
 
 export const reviewScopes = { full: "Full exposure review", image_fit: "Image fits", motion_sampling: "Motion sampling" };
 
+export const fitMethods = { ROBUST_TREND: "Local S/N trend", MATCHED_MEDIAN: "All matched stars", NEAREST_THREE: "Three nearest in S/N" };
+
+// A target that could not be fitted can still have stars on the same image worth inspecting.
+export function reviewStars(report, doc, obsId) {
+  if (!report || report.investigation_id !== doc?.investigation_id) return null;
+  const fit = rows(report.image_fit?.ranked).find(r => r.obs_id === obsId);
+  if (fit) return fit;
+  const check = rows(report.image_fit?.learning?.field_checks).find(r => r.obs_id === obsId);
+  if (!check) return null;
+  const source = rows(doc.measurements).find(m => m.obs_id === obsId);
+  const stars = new Map(rows(source?.control_fluxes).map(c => [String(c.gaia_source_id).trim().replace(/^Gaia\s+DR3\s+/i, ""), c]));
+  const controls = rows(check.stars).slice().sort((a,b) => b.log_ratio - a.log_ratio).filter(s => stars.has(s.star))
+    .slice(0, 3).map(s => ({ ...stars.get(s.star), gaia_source_id: s.star, logRatio: s.log_ratio }));
+  return controls.length ? { controls, field: true } : null;
+}
+
 export function reportFinding(report, doc, obsId) {
   if (!doc || report.investigation_id !== doc.investigation_id) return null;
   const m = rows(doc.measurements).find(x => x.obs_id === obsId);
   if (!m) return null;
   const fit = rows(report.image_fit?.ranked).find(x => x.obs_id === obsId);
+  const check = rows(report.image_fit?.learning?.field_checks).find(x => x.obs_id === obsId);
   const gap = report.motion_sampling;
   const inGap = gap?.from_obs === obsId || gap?.to_obs === obsId;
   const skipped = rows(report.image_fit?.skipped).find(x => x.obs_id === obsId);
-  if (!fit && !inGap && !skipped) return null;
+  if (!fit && !inGap && !skipped && !check) return null;
   const expected = cameraAt(m.expected, .12);
   const detail = [];
-  if (fit) detail.push(`Reduced χ² ${fit.target_chi2_red.toFixed(2)} for the target and ${fit.control_median_chi2_red.toFixed(2)} for the median of three comparison stars. ${fit.flagged ? "Meets the review criteria." : "No flag from this comparison."}`);
+  if (fit) {
+    const base = fit.predicted_chi2_red ?? fit.control_median_chi2_red;
+    const reason = fit.bracketed === false ? "The comparison stars lie on one side in S/N. Ratio only." :
+      fit.flagged ? "Inspect the target profile against the local stars." : "Below the review criteria.";
+    detail.push(`Reduced χ² ${fit.target_chi2_red.toFixed(2)} vs ${base.toFixed(2)} · ${fitMethods[fit.prediction_method] || fitMethods.NEAREST_THREE}. ${reason}`);
+  }
+  if (check && (!fit || check.flagged)) detail.push(`${check.higher} of ${check.matched} stars fit worse than in their other images. Median χ² ratio ${check.ratio.toFixed(2)}×.${check.flagged ? " Check for a shared image effect." : ""}`);
   if (inGap) detail.push(`${gap.from_obs === obsId ? "Last fitted exposure before" : "First fitted exposure after"} the ${gap.gap_days.toFixed(1)}-day gap in the motion track.`);
   if (skipped) detail.push(skipped.reason + ".");
-  return { kind: "observation", id: obsId, title: inGap ? "Motion-track gap" : fit ? "Point-source fit review" : "Image-fit comparison unavailable",
+  return { kind: "observation", id: obsId, title: inGap ? "Motion-track gap" : fit ? "Point-source fit review" : check ? "Repeated field stars" : "Image-fit comparison unavailable",
     detail: detail.join(" "), camera: expected, detector: m.detector, wavelength: m.wavelength_um,
     anchor: expected ? { ra: expected.ra, dec: expected.dec, label: doc.reference?.status === "COORDINATE_ONLY" ? "Requested sky position" : "Predicted target position" } : null };
 }
 
 export function firstReviewExposure(report) {
   const fit = rows(report.image_fit?.ranked);
-  return fit.find(x => x.flagged)?.obs_id || report.motion_sampling?.to_obs || fit[0]?.obs_id || null;
+  const checks = rows(report.image_fit?.learning?.field_checks);
+  return fit.find(x => x.flagged)?.obs_id || checks.find(c => c.flagged)?.obs_id || report.motion_sampling?.to_obs ||
+    fit.find(x => x.bracketed !== false)?.obs_id || fit[0]?.obs_id || checks.slice().sort((a, b) => b.matched - a.matched)[0]?.obs_id || null;
 }
 
 export function comparisonStars(fit, coordinates, version, observation) {
