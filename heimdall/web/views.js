@@ -5,6 +5,7 @@ import { nextChecks } from "./evidence-paths.js";
 import { formatEpoch } from "./timeline.js";
 import { controlLink, fieldControlView } from "./field-controls.js";
 import { seriesEvidence } from "./variability-view.js";
+import { motionView } from "./motion-view.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -51,7 +52,7 @@ export function answerPage(state) {
       <p>${h(reading?.text || claims?.quick_answer || (state.panelErrors.claims ? "The evidence checks could not be loaded." : "Loading the gated answer…"))}</p>
       ${para(reading?.scope)}</section>
     ${nextChecks(state)}
-    ${synthetic || doc.target?.category === "VARIABLE_STAR" ? "" : motionJourney(doc, head)}
+    ${doc.target?.category === "VARIABLE_STAR" ? "" : motionView(doc)}
     ${statusChips(doc, head)}
     ${state.panelErrors.claims ? empty(`Claims unavailable: ${state.panelErrors.claims}`, true) : ""}
     ${head ? group("Scientific interpretation", `<p class="claim-type">${h(head.claim_type)}${head.downgraded_from ? ` <small>(downgraded from ${h(head.downgraded_from)})</small>` : ""}</p>
@@ -69,43 +70,6 @@ export function answerPage(state) {
       ...((doc.target?.target_id || state.record?.kind === "target") && doc.discovery?.source_id !== "local-fits" && !synthetic ? [action("Prepare a new run of this target", "submit-target", doc.target?.target_id || state.record?.id, "Explicit: may queue archive work")] : [])])) : ""}`;
 }
 
-// Plain-language lead and the four-step evidence journey for a completed real motion analysis. Every number is read from the
-// stored record, including the detection threshold and component uncertainties.
-function motionJourney(doc, head) {
-  const m = doc.analyses?.motion;
-  const fit = m?.fitted_velocity_arcsec_yr, cat = m?.catalogue_velocity_arcsec_yr, cov = doc.coverage || {};
-  const statistic = m?.motion_detection_sigma, threshold = m?.thresholds?.detect_sigma;
-  const stationaryTest = finite(statistic) && finite(threshold)
-    ? `The stationary-versus-moving test gives ${number(statistic, 1)}σ against a ${number(threshold, 1)}σ threshold.`
-    : "";
-  if (m?.status === "COMPLETED" && doc.data_origin === "REAL" && finite(fit?.total) &&
-      (doc.reference?.status === "COORDINATE_ONLY" || m.catalogue_comparison_available === false)) {
-    const controls = m.control_null_test;
-    const registration = controls?.status === "COMPLETED"
-      ? `Registration was checked against ${number(controls.n_controls, 0)} control stars.`
-      : "The control-star test could not establish how much image registration contributes to this fit.";
-    return group("Measured motion", para(`${m.n_usable} usable positions span ${number(m.baseline_days, 1)} days. The fitted angular speed is ${number(fit.total, 3)}″/yr. A catalogue proper-motion prediction is unavailable. ${stationaryTest}`) +
-      facts([["East (arcsec/yr)", `${number(fit.east, 3)} ± ${number(fit.sigma_east, 3)}`], ["North (arcsec/yr)", `${number(fit.north, 3)} ± ${number(fit.sigma_north, 3)}`]]) +
-      para(registration) + action("Show the measured positions", "chart", "motion"));
-  }
-  if (m?.status !== "COMPLETED" || doc.data_origin !== "REAL" || !Number.isFinite(fit?.total) || !Number.isFinite(cat?.total)) return "";
-  const catName = doc.reference?.catalogue || "the reference catalogue";
-  const name = doc.target?.name?.split(" (")[0] || "The target";
-  const days = number(m.baseline_days, 0);
-  const pCat = m.chi2?.catalogue?.sigma_equivalent, thr = m.thresholds?.catalogue_rejected_sigma;
-  const agrees = head?.claim_type === "CONSISTENT_WITH";
-  const step = (n, title, body, act = "") => `<li><span class="journey-n" aria-hidden="true">${n}</span><div><strong>${h(title)}</strong><p>${body}</p>${act}</div></li>`;
-  return `<section class="journey" aria-labelledby="journey-title"><h3 id="journey-title">In plain terms</h3>
-    <p class="journey-lead">${h(name)} was measured in ${h(number(cov.n_measured, 0))} real SPHEREx images. Over the ${h(days)}-day fit baseline its position shifts by about
-      ${h(fit.total.toFixed(1))}″ per year; ${h(catName)} predicts ${h(cat.total.toFixed(1))}″ per year. ${agrees ? "The two agree within the stated uncertainties." : `Headline verdict: ${h(label(head?.claim_type || "not available"))}.`}</p>
-    <p class="journey-caveat">Provisional: method not yet validated on real data. Angular motion only; see “What this does not establish” below.</p>
-    <ol class="journey-steps">
-      ${step(1, "Real SPHEREx observations", `${h(number(cov.n_measured, 0))} measured exposures. The archive search spans ${h(number(cov.n_epochs, 0))} epochs (MJD ${h(number(cov.mjd_min, 1))}–${h(number(cov.mjd_max, 1))}).`, `<button type="button" class="text-button" data-action="tab" data-id="evidence">Open the evidence</button>`)}
-      ${step(2, "Measured motion", `Fitted ${h(number(fit.east, 2))} ± ${h(number(fit.sigma_east, 2))}″/yr east and ${h(number(fit.north, 2))} ± ${h(number(fit.sigma_north, 2))}″/yr north from ${h(m.n_usable)} usable images in ${h(m.n_epochs)} fit epochs. ${h(stationaryTest)}`, `<button type="button" class="text-button" data-action="chart" data-id="motion">Show the motion chart</button>`)}
-      ${step(3, `${catName} comparison`, `Catalogue proper motion ${h(cat.total.toFixed(2))}″/yr. The catalogue model is ${Number.isFinite(pCat) && Number.isFinite(thr) ? `${pCat < thr ? "not rejected" : "rejected"} (${h(pCat.toFixed(1))}σ against a ${h(thr)}σ threshold)` : "compared in the gated claim"}.`)}
-      ${step(4, "Qualified conclusion", `${h(head?.statement || "The gated headline claim is loading.")}`)}
-    </ol></section>`;
-}
 
 function runAnswer(state) {
   const doc = state.doc;
@@ -187,6 +151,7 @@ export function evidencePage(state, matches) {
   const claims = list(state.claims?.claims);
   return `${regionBlock(state)}
     ${samplingView(doc)}
+    ${doc.target?.category === "VARIABLE_STAR" ? motionView(doc) : ""}
     ${seriesEvidence(doc)}
     ${claims.length ? group("Claims (gated)", table(["Analysis", "Claim type", "Strength", "Gate"], claims.map((c) =>
       [h(label(c.analysis)), `<button type="button" class="text-button" data-action="claim" data-id="${h(c.claim_id)}">${h(c.claim_type)}</button>`, h(label(c.strength || "—")), c.gate?.passed ? "passed" : `failed: ${h(list(c.gate?.failed_required).join(", "))}`]))) : ""}

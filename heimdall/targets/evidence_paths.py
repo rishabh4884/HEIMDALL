@@ -58,6 +58,19 @@ def evidence_paths(result: dict) -> list[dict]:
         add("position", "Position-only measurement", "The input is a sky position without a secure catalogue track.",
             "Check the field for nearby peaks before connecting measurements across visits. A stationary reference does not imply a stationary source.",
             "reference", "Inspect the position and catalogue search")
+    visits = motion.get("visit_check") or {}
+    shift = motion.get("catalogue_check") or {}
+    if motion.get("review_reasons"):
+        add("motion_review", "Check whether the motion holds up", " ".join(motion["review_reasons"]),
+            "Inspect the visits and compare images from each detector.", "chart", "Inspect position residuals", "residuals")
+    elif shift.get("status") in ("POSITION_OFFSET", "TRACK_SCATTER", "RATE_DIFFERENCE"):
+        add("track_mismatch", "Separate position and velocity", shift["reason"],
+            "Inspect the measured offsets and their dependence on time and detector.", "chart", "Inspect position residuals", "residuals")
+    if visits.get("flagged_epochs"):
+        visit = next(e for e in visits["visits"] if e["epoch_index"] == visits["largest_prediction_error_epoch"])
+        add("visit_outlier", "Inspect the least predictable visit",
+            f"The other epochs predict a different position near MJD {visit['mjd_start']:.2f}.",
+            "Look for local blends, image flags and shifts in the comparison stars.", "observation", "Inspect this visit", visit["obs_ids"][0])
     if motion.get("verdict") == "NOT_ASSESSABLE" and measured:
         m, epochs = motion.get("n_usable"), motion.get("n_epochs")
         detail = (f"{m} usable positions across {epochs} epochs." if m is not None and epochs is not None

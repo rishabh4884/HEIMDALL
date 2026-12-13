@@ -381,15 +381,7 @@ details.limits .field-grid { grid-template-columns: repeat(2, 1fr); }
   .workspace[data-panel=twin] .twin-panel, .workspace[data-panel=charts] .chart-panel { grid-column: 1; }
 }
 
-.journey { padding: 12px; margin-bottom: 10px; border: 1px solid var(--rule); border-left: 4px solid var(--accent); border-radius: 6px; background: var(--surface); }
-.journey h3 { font-size: 1rem; }
-.journey-lead { margin-top: 5px; font-size: .97rem; line-height: 1.55; }
-.journey-caveat { margin-top: 5px; font-size: .8rem; color: #e4d9ff; background: #383045; padding: 4px 8px; border-radius: 4px; }
-.journey-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
-.journey-steps li { display: flex; gap: 10px; align-items: flex-start; position: relative; }
-.journey-steps li:not(:last-child)::after { content: ""; position: absolute; left: 11px; top: 26px; bottom: -8px; border-left: 2px solid var(--accent-tint); }
-.journey-n { flex: 0 0 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-weight: 700; font-size: .8rem; }
-.journey-steps p { font-size: .85rem; color: var(--muted); margin-top: 1px; }
+
 .credits { margin: 6px 0 18px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); font-size: .8rem; color: var(--muted); }
 .credits summary { cursor: pointer; font-weight: 650; color: var(--ink); }
 .credits ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 3px; }
@@ -688,3 +680,13 @@ body.survey-window { overflow: auto; }
 .chart-probe small { color: var(--muted); font-size: .8rem; }
 .chart-probe small:last-child::after { content: " ↗"; color: var(--accent); }
 .chart-probe:hover { background: #282e42; }
+
+.motion-rates { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(146px,1fr)); margin: 9px 0; }
+.motion-rates strong { display: block; color: var(--point); font: 500 .9rem var(--mono); }
+.motion-rates small, .visit-review .compact { color: var(--muted); }
+.visit-review { margin-block: 16px 8px; }
+.visit-bars { display: flex; overflow-x: auto; margin: 8px 0; }
+.omission-bar { flex: 1 0 27px; padding: 4px 0; border-radius: 3px; background: var(--accent-tint); color: var(--point); font: .8rem var(--mono); }
+.omission-bar svg { width: 100%; height: 52px; display: block; stroke: none; }
+.omission-bar:focus-visible { outline-offset: -2px; }
+.omission-bar:hover { background: #353c56; }

@@ -14,6 +14,21 @@ export function chartModel(state, matches, kind = state.chart, axis = state.axis
     if (!matches(p)) { omitted.filtered++; return false; }
     return true;
   };
+  if (kind === "residuals") {
+    const predicted = doc.reference?.status !== "COORDINATE_ONLY" && an.motion?.catalogue_comparison_available !== false;
+    const points = [];
+    for (const m of list(an.motion?.track).filter(keep)) {
+      const residuals = predicted ? m.residual_arcsec : m.linear_residual_arcsec;
+      for (const [axis,group] of ["East · circle","North · diamond"].entries()) {
+        const y = residuals?.[axis];
+        if (!finite(m.mjd) || !finite(y)) { omitted.nonfinite++; continue; }
+        points.push({x:m.mjd,y,sigma:m.sigma_arcsec?.[axis],id:m.obs_id,cls:"observed",group,
+          diamond:axis===1,detector:m.detector,wavelength:m.wavelength_um});
+      }
+    }
+    return {kind,points,omitted,x:"Modified Julian Date",y:"Residual (arcsec)",
+      note: `Measured position minus ${predicted ? "the catalogue prediction" : "the fitted line"}. Bars show position errors. ${predicted ? "A steady shift differs from drift over time." : "These visits also set the fitted line."}`};
+  }
   if (kind === "motion") {
     const predicted = doc.reference?.status !== "COORDINATE_ONLY" && an.motion?.catalogue_comparison_available !== false;
     const track = list(an.motion?.track).filter(keep);
@@ -138,7 +153,9 @@ export function renderChart(root, subtitle, state, matches) {
   const plotted = [...model.points, ...list(model.excluded)];
   if (!plotted.length) {
     root.innerHTML = chooser + empty(state.doc?.run_id && kind === "spectrum" ? "Select a field source on the map to view its spectrum."
-      : state.doc?.run_id ? "Field runs record per-source measurements: select a source." : `No ${kind} measurements in this record${omittedText ? ` (${omittedText})` : ""}.`)
+      : state.doc?.run_id ? "Field runs record per-source measurements: select a source."
+      : kind === "residuals" && !model.omitted.filtered ? "No usable residuals were recorded. Inspect the positions and their quality flags."
+      : `No ${kind} measurements in this record${omittedText ? ` (${omittedText})` : ""}.`)
       + `<button class="text-button" type="button" data-action="chart" data-id="observations">See observation records</button>`;
     return;
   }
@@ -149,7 +166,8 @@ export function renderChart(root, subtitle, state, matches) {
   const height = Math.round(Math.max(220, Math.min(companion ? 570 : 350, vh * (companion ? .5 : .35))));
   const plot = { left: width < 460 ? 59 : 72, right: width - 22, top: 12, bottom: height - 48 };
   const [x0, x1] = extent([...plotted.flatMap((p) => [p.x - (p.xerr || 0), p.x + (p.xerr || 0)]), ...(kind === "spectrum" ? list(model.coverage).flatMap((c) => c.state !== "MEASURED" ? [] : []) : [])]);
-  const [y0, y1] = extent(plotted.flatMap((p) => [p.y - (p.sigma || p.yerr || 0), p.y + (p.sigma || p.yerr || 0)]));
+  const [y0, y1] = extent([...plotted.flatMap((p) => [p.y - (p.sigma || p.yerr || 0), p.y + (p.sigma || p.yerr || 0)]),
+    ...(kind === "residuals" ? [0] : [])]);
   const px = (x) => plot.left + (x - x0) / (x1 - x0) * (plot.right - plot.left);
   const py = (y) => plot.bottom - (y - y0) / (y1 - y0) * (plot.bottom - plot.top);
   const groups = [...new Set(plotted.map((p) => p.group))];
@@ -185,6 +203,7 @@ export function renderChart(root, subtitle, state, matches) {
     const bars = (finite(span) ? `<path stroke="${c}" d="M ${x-4} ${py(p.y - span)} h8 m-4 0 V ${py(p.y + span)} m-4 0 h8"/>` : "") + (finite(p.xerr) ? `<path stroke="${c}" d="M ${px(p.x - p.xerr)} ${y} H ${px(p.x + p.xerr)}"/>` : "");
     const r = active.has(p.id) ? 6.5 : 4.2;
     const shape = p.cls === "limit" ? `<path d="M ${x - 5} ${y - 4} L ${x} ${y + 4} L ${x + 5} ${y - 4} Z" fill="none" stroke="${c}"/>`
+      : p.diamond ? `<rect x="${x-r*.8}" y="${y-r*.8}" width="${r*1.6}" height="${r*1.6}" transform="rotate(45 ${x} ${y})" fill="${c}" stroke="${c}"/>`
       : p.cls === "reference" ? `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" fill="none" stroke="${c}"/>`
       : `<circle cx="${x}" cy="${y}" r="${r}" fill="${p.cls === "excluded" ? "var(--paper)" : c}" stroke="${c}" stroke-width="${active.has(p.id) ? 2.5 : 1.2}"/>`;
     return `<g tabindex="${p.cls === "reference" ? -1 : 0}" role="button" aria-label="${h(title)}" class="chart-point ${p.cls}" data-action="observation" data-index="${i}" data-id="${h(p.id)}">${shape}${bars}</g>`;

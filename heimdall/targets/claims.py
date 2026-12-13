@@ -32,7 +32,10 @@ CLAIMS_METHOD_VERSION = "1.5.0"  # Gated workbench reading and version-specific 
 MOTION_CLAIMS = {
     "APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION": ("MEASUREMENT", "The measured positions favour motion over a stationary fit. A catalogue proper-motion comparison is unavailable."),
     "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE": ("CONSISTENT_WITH", "The measured apparent motion is consistent with the catalogue proper motion."),
-    "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE": ("DETECTION", "Apparent motion was detected that differs from the catalogue proper motion."),
+    "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE": ("DETECTION", "The measurements favour motion and disagree with the catalogue track."),
+    "MOTION_WITH_CATALOGUE_OFFSET": ("CONSISTENT_WITH", "The rate agrees with the prediction after a constant position shift. Its cause remains open."),
+    "MOTION_WITH_TRACK_SCATTER": ("MEASUREMENT", "The positions favour motion. Extra scatter remains relative to the predicted track."),
+    "MOTION_NEEDS_REVIEW": ("INCONCLUSIVE", "The apparent motion needs a check of the visits and image alignment."),
     "NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED": ("INCONCLUSIVE", "No significant motion was measured, but the catalogue motion is also rejected."),
     "NO_SIGNIFICANT_MOTION": ("NON_DETECTION", "No significant apparent motion in this dataset at the stated sensitivity."),
     "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS": ("LIMITED_BY_DATA", "The observations are not sensitive enough to measure the expected motion."),
@@ -193,6 +196,11 @@ def _finalise(claim: dict, checks: list[dict]) -> dict:
 def _motion_claim(result: dict, m: dict, base: dict) -> dict:
     ctype, statement = MOTION_CLAIMS.get(m.get("verdict"), ("INCONCLUSIVE", f"Unrecognised motion verdict {m.get('verdict')}."))
     fv, cv = m.get("fitted_velocity_arcsec_yr") or {}, m.get("catalogue_velocity_arcsec_yr") or {}
+    diagnostic = m.get("catalogue_check") or {}
+    if m.get("verdict") == "MOTION_NEEDS_REVIEW":
+        statement = m.get("verdict_reason") or statement
+    elif diagnostic.get("status") == "RATE_DIFFERENCE" and ctype == "DETECTION":
+        statement = diagnostic["reason"]
     old_coordinate_fit = legacy_coordinate_fit(result.get("reference") or {}, m)
     if old_coordinate_fit:
         ctype, statement = "INCONCLUSIVE", "This saved fit used the requested coordinate as its reference. Rerun to assess apparent motion without a catalogue prediction."
@@ -204,7 +212,11 @@ def _motion_claim(result: dict, m: dict, base: dict) -> dict:
     if cv.get("total") is not None:
         values.append({"name": "catalogue_velocity", "value": cv.get("total"), "unit": "arcsec/yr (angular)", "origin": "CATALOGUE"})
     if not old_coordinate_fit and m.get("velocity_difference_pull_sigma") is not None:
-        values.append({"name": "measured_minus_catalogue", "value": m["velocity_difference_pull_sigma"], "unit": "sigma", "origin": "MEASURED"})
+        values.append({"name": "velocity_difference", "value": m["velocity_difference_pull_sigma"], "unit": "2D Mahalanobis distance", "origin": "MEASURED"})
+    if not old_coordinate_fit and diagnostic.get("offset_arcsec"):
+        for i, axis in enumerate(("east", "north")):
+            values.append({"name": f"position_offset_{axis}", "value": diagnostic["offset_arcsec"][i],
+                           "uncertainty": math.sqrt(diagnostic["offset_cov_arcsec2"][i][i]), "unit": "arcsec", "origin": "MEASURED"})
     fitted = [v for v in values if v["name"] == "fitted_apparent_velocity"]
     unc_ok = (all(_finite_positive(v.get("sigma_east")) and _finite_positive(v.get("sigma_north")) for v in fitted)
               and (bool(fitted) or ctype not in ASSERTIVE))
@@ -227,6 +239,7 @@ def _motion_claim(result: dict, m: dict, base: dict) -> dict:
                                                                                                if ctype in ASSERTIVE else [])}
     if ctype in ASSERTIVE and not used:
         unc_ok = False  # an assertive motion claim without any measured track point has no measurement behind it
+    claim["evidence_refs"].extend(f"analyses.motion.{k}" for k in ("visit_check", "instrument_check", "catalogue_check") if k in m)
     checks = _gate(result, m, ctype, uncertainty_ok=unc_ok, comparability=comp, analysis_name="motion", used=used,
                    dependency=_evidence_check(result, "targets.motion", ctype))
     return _finalise(claim, checks)

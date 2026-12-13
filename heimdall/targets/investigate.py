@@ -47,7 +47,7 @@ from .registry import MOVING, VARIABLE, TargetSpec
 from .variability import analyse_variability
 
 TARGET_SCHEMA = "heimdall.target_investigation/1.0"
-TARGET_METHODS_VERSION = "targets-1.2.0-provisional"
+TARGET_METHODS_VERSION = "targets-1.3.0-provisional"
 MID_SURVEY_MJD = 61050.0  # only used to place the discovery query; the cutouts use the selected observations' own epochs
 DEFAULT_DETECTORS = {"NASA-01": (2, 3), "NASA-02": (2, 5), "NASA-03": (5, 6), "NASA-04": (2, 5), "NASA-05": (2, 5)}
 
@@ -450,7 +450,8 @@ def investigate_target(spec: TargetSpec, *, source: DataSource, settings: Settin
     result["detectability"] = _detectability(measurements, wise)
     # 7. analyses ------------------------------------------------------------------------------
     note("analysing")
-    analyses = {"motion": analyse_motion(measurements, ref, config.association.registration_floor_arcsec),
+    analyses = {"motion": analyse_motion(measurements, ref, config.association.registration_floor_arcsec,
+                                         epoch_gap_days=config.temporal.epoch_gap_days),
                 "variability": analyse_variability(measurements, config,
                                                    target_gaia_id=ref.source_id if ref.catalogue == "Gaia DR3" else None)}
     result["analyses"] = analyses
@@ -509,7 +510,7 @@ def _test_status(spec: TargetSpec, primary: dict, n_meas: int, n_sel: int) -> tu
     v = primary.get("verdict")
     if primary.get("status") not in ("COMPLETED",) and spec.category == MOVING:
         return "LIMITED_BY_DATA", "motion analysis not assessable: " + ", ".join(primary.get("reasons", []))
-    if v in ("NOT_ASSESSABLE", "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS"):
+    if v in ("NOT_ASSESSABLE", "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS", "MOTION_NEEDS_REVIEW"):
         return "LIMITED_BY_DATA", primary.get("verdict_reason") or "observations are not sensitive enough for the test"
     return "PASSED", "analysis completed with a reported verdict; the verdict itself may be a non-detection"
 

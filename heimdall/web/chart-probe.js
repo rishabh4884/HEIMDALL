@@ -3,7 +3,7 @@ import { formatEpoch } from "./timeline.js";
 
 export function pointReading(model, p) {
   const when = model.kind === "spectrum" ? `${number(p.x, 6)} µm${finite(p.mjd) ? " · " + formatEpoch(p.mjd) : ""}` : formatEpoch(p.x);
-  const unit = model.kind === "motion" ? "″" : model.kind === "cadence" ? "µm" : "µJy";
+  const unit = ["motion","residuals"].includes(model.kind) ? "″" : model.kind === "cadence" ? "µm" : "µJy";
   const status = { reference: "Predicted", excluded: "Excluded", limit: "Upper limit", observed: "Measured" }[p.cls];
   const sigma = finite(p.sigma) ? ` ± ${number(p.sigma, 5)}` : "";
   const width = p.yerr ?? p.xerr;

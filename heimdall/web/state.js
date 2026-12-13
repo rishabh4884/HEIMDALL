@@ -18,7 +18,7 @@ export const PATTERNS = {
   review: /^(review:[a-f0-9]{24}|auto:exposure-review\/[1-9]\d{0,3})$/,
 };
 export const SELECTION_KINDS = ["observation", "product", "candidate", "source", "detection", "claim", "evidence", "reference", "manifest"];
-const CHARTS = ["motion", "flux", "spectrum", "cadence", "observations"];
+const CHARTS = ["motion", "residuals", "flux", "spectrum", "cadence", "observations"];
 const SERIES = /^TGT:D\d+:\d{3,6}$/;
 export const TABS = ["answer", "evidence", "deeper", "history"];
 export const LAYERS = ["survey", "grid", "reference", "coverage", "detections", "sources", "candidates", "tracks", "associations",

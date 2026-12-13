@@ -32,8 +32,8 @@ The five targets are configuration (`targets/registry.py`), not code paths: a co
    neighbours inside the PSF stamp; saturation/non-linearity flags; wavelength/bandwidth at the pixel.
 6. **Motion** (`motion.py`) for moving targets: catalogue χ², stationary and constant-velocity fits on registered centroids, fitted vs catalogue
    angular velocity, measurability (expected displacement / its uncertainty), and a leave-one-out control-star null test whose pull scatter inflates
-   the target's errors. Verdicts: `MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE`, `…_INCONSISTENT_…`, `NO_SIGNIFICANT_MOTION`,
-   `NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED`, `MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS`, `NOT_ASSESSABLE`.
+   the target's errors. [Motion checks](#motion-checks) distinguish a position offset, drift, excess scatter and dependence
+   on the detector or a visit. Unidentified positions use the same measured track and robustness checks without a catalogue prediction.
 7. **Variability** (`variability.py`) groups forced flux by detector, release and wavelength within half of the narrowest
    bandwidth. Each series has its own constant-flux χ², matched-star scatter check, 3σ censoring and straight-line trend
    (≥ 3 epochs). Spectral comparisons require matched wavelengths. The record includes amplitude, saturation, neighbours
@@ -96,3 +96,38 @@ This rank is a conservative screening rule. Shared images, differences in colour
 selection can break exchangeability. No probability of intrinsic variability or calibrated false-positive rate is implied.
 When the field is sparse, a wider image may bring additional comparisons into the sample. A separate visit history
 from another survey can address a different part of the question, provided the source identity is secure.
+
+## Motion checks
+
+From `target_motion@1.1.0-provisional` the motion fit uses a whitened least-squares solution with each image's
+two-coordinate covariance. Duplicate exposure IDs, invalid times, non-finite values and invalid covariance matrices
+are excluded with reasons. The control-star null uses the accepted images and rejects repeated IDs and the target.
+Reported uncertainties assume independent blocks. Shared calibration errors and correlations in propagated catalogue
+astrometry can still bias the formal tests.
+
+**Track and rate.** The linear fit to the catalogue track uses the same times and weights as the measured fit.
+Its slope can differ from tabulated proper motion because the propagated model includes parallax. Subtract this
+propagated prediction at each visit. Fit a fixed shift to the resulting offsets, then allow linear drift. The
+absolute χ² separates into the improvement from a free shift (2 degrees of freedom), the additional improvement
+from drift (2), and scatter left over (2N − 4). All tests use the same positions.
+
+- A rejected track with a significant rate mismatch retains `MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE`.
+- `MOTION_WITH_CATALOGUE_OFFSET` means a significant shift brings the positions into agreement with the prediction
+  and there is no significant residual drift. `MOTION_WITH_TRACK_SCATTER` retains an unexplained mismatch.
+- The overall catalogue comparison uses 3σ. The component tests diagnose a failed fit. Their significance values
+  are descriptive and cannot independently confirm a physical cause.
+
+**Omit one visit.** Remove all images in a time group together. Remaining measurements still need three points,
+two epochs and a 20-day span. Keep the original field error scale. Predict all omitted positions jointly with
+covariance `C_omitted + X_omitted Cov(fit) X_omittedᵀ`. The prediction test uses two coordinates per omitted image
+and a Bonferroni correction over eligible omissions. Overlapping refits share measurements.
+
+**Detector shifts.** In both the stationary and moving models, allow a separate position for every detector,
+release and processing-version group. The moving model fits one common velocity. Without a 20-day within-group
+baseline or residual degrees of freedom this comparison cannot separate detector changes from motion.
+
+`MOTION_NEEDS_REVIEW` holds a nominal ≥5σ motion signal if it cannot clear the instrument test, the straight-line
+model itself fails at ≥5σ, or the omission checks find a ≥3σ adjusted prediction error and loss of motion support.
+A held result still exposes the fit. In **Measurements → Track residuals** the reference is the propagated
+catalogue trajectory when available and the fitted line otherwise. The bars show the position uncertainties.
+Select an omission bar for its first exposure or expand the table for every contributing image.

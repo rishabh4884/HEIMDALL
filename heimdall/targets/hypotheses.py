@@ -58,6 +58,10 @@ def _blend_tests(ctx: dict) -> dict:
 def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict, *, insufficient_slug="insufficient_evidence") -> tuple[list[dict], list[dict], dict]:
     ev = Evidence(target)
     v = motion.get("verdict")
+    diag = motion.get("catalogue_check") or {}
+    visits = motion.get("visit_check") or {}
+    instrument = motion.get("instrument_check") or {}
+    review = v == "MOTION_NEEDS_REVIEW"
     ids: dict[str, str] = {}
     if motion.get("status") == "COMPLETED":
         s = (motion["chi2"].get("stationary_vs_linear") or {}).get("sigma_equivalent")
@@ -70,11 +74,20 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict,
                             group="centroids", direction="catalogue" if (c or 0) < 3 else "against_catalogue", source="targets.motion")
         fv, cv = motion["fitted_velocity_arcsec_yr"], motion["catalogue_velocity_arcsec_yr"]
         ids["vel"] = ev.add("fitted_vs_catalogue_velocity", f"Fitted angular velocity {fv['total']:.3f} arcsec/yr vs catalogue {cv['total']:.3f} arcsec/yr "
-                            f"({motion['velocity_difference_pull_sigma']:.1f} sigma apart).", value=fv["total"], unit="arcsec/yr",
+                            f"(2D Mahalanobis distance {motion['velocity_difference_pull_sigma']:.2f}).", value=fv["total"], unit="arcsec/yr",
                             uncertainty=[fv["sigma_east"], fv["sigma_north"]], group="centroids", source="targets.motion")
         ids["disp"] = ev.add("expected_displacement", f"Catalogue displacement over the baseline {motion['expected_displacement_arcsec']:.2f} arcsec; "
                              f"its measurement uncertainty {motion['displacement_uncertainty_arcsec']:.2f} arcsec.", value=motion["expected_displacement_arcsec"],
                              unit="arcsec", uncertainty=motion["displacement_uncertainty_arcsec"], origin="INFERRED", group="centroids")
+    if diag:
+        dx, dy = diag["offset_arcsec"]
+        ids["offset"] = ev.add("track_offset", f"Mean offset {dx:+.3f}″ east, {dy:+.3f}″ north. {diag['reason']}",
+                               value=diag["offset_arcsec"], unit="arcsec", group="centroids", source="targets.motion")
+    if visits.get("n_tested"):
+        ids["visits"] = ev.add("motion_omissions", f"{visits['n_retained']} of {visits['n_tested']} whole-epoch omissions retain motion above threshold.",
+                               group="centroids", source="targets.motion")
+    if instrument.get("groups"):
+        ids["instrument"] = ev.add("instrument_shifts", instrument["reason"], group="centroids", source="targets.motion")
     null = motion.get("control_null_test", {})
     if null.get("status") == "COMPLETED":
         ids["null"] = ev.add("control_null", f"{null['n_controls']} stationary Gaia control stars give velocity-pull scatter {null['pull_robust_std']:.2f} "
@@ -106,17 +119,20 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict,
                          "SUPPORTED" if cat_ok else ("DISFAVOURED" if v in ("MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE", "NO_SIGNIFICANT_MOTION_BUT_CATALOGUE_REJECTED") else "CANNOT_EXCLUDE"),
                          {"MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE": "Motion is detected and the catalogue track reproduces the positions within tolerance.",
                           "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS": "The expected displacement is not larger than the measurement uncertainty, so the observations cannot test the catalogue motion."
-                          }.get(v, f"Verdict: {v}."),
-                         support=[ids[k] for k in ("motion", "cat", "vel") if k in ids] if cat_ok else [],
-                         contra=[ids[k] for k in ("cat", "vel") if k in ids] if not cat_ok and v != "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS" else [],
+                          }.get(v, motion.get("verdict_reason") or diag.get("reason") or "The catalogue prediction needs review."),
+                         support=[ids[k] for k in ("motion", "cat", "vel") if k in ids] if cat_ok else
+                                 ([ids["vel"]] if v == "MOTION_WITH_CATALOGUE_OFFSET" else []),
+                         contra=[ids[k] for k in ("cat", "offset") if k in ids] if diag.get("status") in
+                                 ("POSITION_OFFSET","TRACK_SCATTER","RATE_DIFFERENCE") else [],
                          tests_run=["catalogue chi2", "stationary vs linear motion", "fitted vs catalogue velocity"],
                          assumptions=["Gaia/CatWISE proper motion and parallax are correct", "linear motion over the baseline"],
                          limitations=["translation-only registration"], next_step="Repeat with additional epochs and unsaturated bands to tighten the velocity."))
-    stationary_rejected = v in ("APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION", "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE", "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE")
+    stationary_rejected = v in ("APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION", "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE",
+                                "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE", "MOTION_WITH_CATALOGUE_OFFSET", "MOTION_WITH_TRACK_SCATTER")
     hyps.append(_hyp(target, "stationary", "Stationary source (no genuine motion)",
-                     "DISFAVOURED" if stationary_rejected else ("CANNOT_EXCLUDE" if not measurable else "CONSISTENT"),
+                     "DISFAVOURED" if stationary_rejected else ("CANNOT_EXCLUDE" if review or not measurable else "CONSISTENT"),
                      "A fixed position is rejected by the linear-motion comparison." if stationary_rejected
-                     else ("The observations are not sensitive enough to exclude a fixed position." if not measurable
+                     else motion["verdict_reason"] if review else ("The observations are not sensitive enough to exclude a fixed position." if not measurable
                            else "No significant motion despite measurability; stationary is consistent."),
                      contra=[ids["motion"]] if stationary_rejected and "motion" in ids else [], tests_run=["stationary vs linear motion"],
                      next_step="A longer baseline increases the lever arm for motion."))
@@ -130,10 +146,15 @@ def build_moving(target: str, ref: ReferenceAstrometry, motion: dict, ctx: dict,
     if null.get("status") == "COMPLETED":
         control_summary = (f"Control-star pull scatter is {null['pull_robust_std']:.2f}. The measured systematic floor is {sysm:.0f} mas/yr."
                            + (" Registration error remains a plausible contributor." if big or scale > 1.5 else ""))
+    uncertain = big or scale > 1.5 or review or v in ("MOTION_WITH_CATALOGUE_OFFSET", "MOTION_WITH_TRACK_SCATTER")
+    if review:
+        control_summary += " " + motion["verdict_reason"]
+    elif diag.get("status") in ("POSITION_OFFSET", "TRACK_SCATTER"):
+        control_summary += " " + diag["reason"]
     hyps.append(_hyp(target, "registration_artifact", "Apparent motion produced by registration/astrometric error",
-                     "NOT_ASSESSABLE" if null.get("status") != "COMPLETED" else ("CANNOT_EXCLUDE" if big or scale > 1.5 else "DISFAVOURED"),
+                     "NOT_ASSESSABLE" if null.get("status") != "COMPLETED" else ("CANNOT_EXCLUDE" if uncertain else "DISFAVOURED"),
                      control_summary,
-                     contra=[ids["null"]] if "null" in ids and not big and scale <= 1.5 else [], tests_run=["leave-one-out control-star velocity null test"],
+                     contra=[ids["null"]] if "null" in ids and not uncertain else [], tests_run=["leave-one-out control-star velocity null test"],
                      tests_unavailable=[] if null.get("status") == "COMPLETED" else [("control-star null test", null.get("reason", "unavailable"))],
                      assumptions=["controls are stationary after Gaia propagation"], limitations=["translation-only model"],
                      next_step="Add controls or per-image astrometric solutions if the null scatter is large."))
@@ -217,6 +238,9 @@ def plain_language(spec_name: str, category: str, ref: ReferenceAstrometry, anal
         q.append({
             "APPARENT_MOTION_WITHOUT_CATALOGUE_PREDICTION": f"The measured positions of {spec_name} favour a moving source. Catalogue proper motion is unavailable for comparison.",
             "MOTION_DETECTED_CONSISTENT_WITH_CATALOGUE": f"{spec_name} moved across the SPHEREx images by about the amount its catalogue motion predicts.",
+            "MOTION_WITH_CATALOGUE_OFFSET": f"The motion of {spec_name} follows the predicted rate with a position offset. Check the image alignment and source identity.",
+            "MOTION_WITH_TRACK_SCATTER": f"The positions of {spec_name} favour motion but leave scatter around the predicted track.",
+            "MOTION_NEEDS_REVIEW": f"The motion fit for {spec_name} needs review. " + (analysis.get("verdict_reason") or ""),
             "MOTION_DETECTED_INCONSISTENT_WITH_CATALOGUE": f"{spec_name} moved, but not as the catalogue predicts; instrumental and blending explanations are not yet excluded.",
             "MOTION_NOT_MEASURABLE_WITH_THESE_OBSERVATIONS": f"These SPHEREx images are not precise enough, over this time span, to measure the motion of {spec_name}.",
             "NO_SIGNIFICANT_MOTION": f"No significant motion of {spec_name} was measured.",
