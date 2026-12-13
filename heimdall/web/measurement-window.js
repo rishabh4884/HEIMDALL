@@ -49,7 +49,7 @@ export function measurementWindow({ state, matches, changeChart, toggleTable, ac
     doc.getElementById("chart-table").onclick = toggleTable;
     plot.onchange = e => {
       if (e.target.matches("[data-series-picker]")) {
-        changeChart("flux", e.target.value);
+        changeChart(state.chart, e.target.value);
         plot.querySelector("[data-series-picker]")?.focus({ preventScroll: true });
       }
     };

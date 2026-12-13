@@ -287,6 +287,7 @@ export class SkyMap {
     this.drawPaths(g);
     this.drawPoints(g);
     this.historyLayer?.(this, g);
+    this.repeatLayer?.(this, g);
     if (this.data.synthetic) this.watermark(g);
     if (this.drag?.path?.length > 1) this.drawDrag();
     ctx.restore();

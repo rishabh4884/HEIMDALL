@@ -2,10 +2,12 @@ import { empty, finite, h, list, number, table } from "./records.js";
 import { DETECTOR_RANGE_UM } from "./bands.js";
 import { seriesDetail, seriesSelector } from "./variability-view.js";
 import { chartProbe } from "./chart-probe.js";
+import { repeatChooser, repeatDetail, repeatModel } from "./repeat-view.js";
 
 // Chart model (pure): every mark keeps its obs_id so map, chart, table and inspector share one identity.
 // Fluxes are grouped by the backend's comparable series; points outside any series are never joined to it.
 export function chartModel(state, matches, kind = state.chart, axis = state.axis) {
+  if (kind === "repeats") return repeatModel(state,matches);
   const doc = state.doc || {};
   const an = doc.analyses || {};
   const measurements = new Map(list(doc.measurements).map(m => [m.obs_id, m]));
@@ -145,12 +147,13 @@ export function renderChart(root, subtitle, state, matches) {
   }
   const model = chartModel(state, matches);
   const variability = state.doc?.analyses?.variability;
-  const chooser = kind === "flux" ? seriesSelector(variability, state.series) : "";
-  const detail = kind === "flux" ? seriesDetail(variability, state.series) : "";
+  const chooser = kind === "flux" ? seriesSelector(variability, state.series) : kind==="repeats"?repeatChooser(state,model):"";
+  const detail = kind === "flux" ? seriesDetail(variability, state.series) : kind==="repeats"?repeatDetail(state,model):"";
   const omittedText = [model.omitted.filtered ? `${model.omitted.filtered} hidden by filters` : "", model.omitted.nonfinite ? `${model.omitted.nonfinite} without a finite value` : "",
     list(model.excluded).length ? `${model.excluded.length} excluded (hollow, with reasons)` : ""].filter(Boolean).join(" · ");
   subtitle.textContent = model.note;
   const plotted = [...model.points, ...list(model.excluded)];
+  if (kind==="repeats" && !plotted.length) { root.innerHTML=chooser+detail; return; }
   if (!plotted.length) {
     root.innerHTML = chooser + empty(state.doc?.run_id && kind === "spectrum" ? "Select a field source on the map to view its spectrum."
       : state.doc?.run_id ? "Field runs record per-source measurements: select a source."
@@ -166,13 +169,20 @@ export function renderChart(root, subtitle, state, matches) {
   const height = Math.round(Math.max(220, Math.min(companion ? 570 : 350, vh * (companion ? .5 : .35))));
   const plot = { left: width < 460 ? 59 : 72, right: width - 22, top: 12, bottom: height - 48 };
   const [x0, x1] = extent([...plotted.flatMap((p) => [p.x - (p.xerr || 0), p.x + (p.xerr || 0)]), ...(kind === "spectrum" ? list(model.coverage).flatMap((c) => c.state !== "MEASURED" ? [] : []) : [])]);
+  const mean=model.mean;
   const [y0, y1] = extent([...plotted.flatMap((p) => [p.y - (p.sigma || p.yerr || 0), p.y + (p.sigma || p.yerr || 0)]),
-    ...(kind === "residuals" ? [0] : [])]);
+    ...(mean ? [mean.flux_ujy-mean.sigma_ujy,mean.flux_ujy+mean.sigma_ujy] : []),
+    ...(kind === "residuals" || (kind==="repeats" && (!mean || Math.abs(mean.snr)<6)) ? [0] : [])]);
   const px = (x) => plot.left + (x - x0) / (x1 - x0) * (plot.right - plot.left);
   const py = (y) => plot.bottom - (y - y0) / (y1 - y0) * (plot.bottom - plot.top);
   const groups = [...new Set(plotted.map((p) => p.group))];
   const colour = (g = "") => g === "Catalogue expectation" ? "#b4a7ff" : g.startsWith("Upper") ? "#d5bcff" : PALETTE[groups.indexOf(g) % PALETTE.length];
   let under = "";
+  if (mean) {
+    const y=py(mean.flux_ujy),top=py(mean.flux_ujy+mean.sigma_ujy);
+    under=`<rect x="${plot.left}" y="${top}" width="${plot.right-plot.left}" height="${2*(y-top)}" fill="#94c8ff" opacity=".11"/>
+      <path d="M${plot.left} ${y}H${plot.right}" stroke="#c7e2ff" stroke-width="1.4" stroke-dasharray="6 3"/>`;
+  }
   if (kind === "spectrum") {
     for (const [det, [lo, hi]] of Object.entries(DETECTOR_RANGE_UM)) {
       if (hi < x0 || lo > x1) continue;

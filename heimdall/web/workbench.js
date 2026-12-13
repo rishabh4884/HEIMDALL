@@ -7,6 +7,8 @@ import { measurementWindow } from "./measurement-window.js";
 import { bindPixels } from "./scene-view.js";
 import { sceneWindow } from "./scene-window.js";
 import { nativeLayer } from "./exposure-layer.js";
+import { activeRepeat } from "./repeat-view.js";
+import { repeatSky } from "./repeat-sky.js";
 import { createSurveyTool } from "./survey-tool.js";
 import { ApiClient, describe, isAbort, FAILURE } from "./api.js";
 import { DEFAULT_LAYERS, LAYERS, identify, investigationTarget, orderItems, parse, parseCoordinates, serialize, targetOfVersion } from "./state.js";
@@ -58,6 +60,8 @@ const surveys = createSurveyTool({ client, state, sky, openPanel, fieldCenter, d
   openField: (ra, dec) => openRecord("field", null, { field: { ra, dec, radius: .05 } }) });
 
 const native = nativeLayer({ sky,client,state,matches,root:$("native-layer"),inspect:id=>select("observation",id) });
+const repeats = repeatSky({sky,state,root:$("repeat-focus"),openPanel,openTray,refresh:renderVisuals,announce,
+  play,stop:stopPlayback,inspect:(id,step)=>select("observation",id,{keepPanel:step,step})});
 const scenes = sceneWindow({ state, matches, current:native.current, probe:native.point, onOpen: () => openPanel("none"), select(id) {
   const m = list(state.doc?.measurements).find(row => row.obs_id === id && matches(row));
   if (!m?.local_scene?.stamp) return;
@@ -65,7 +69,9 @@ const scenes = sceneWindow({ state, matches, current:native.current, probe:nativ
 } });
 
 function changeChart(kind, series = "") {
-  state.series = kind === "flux" && list(state.doc?.analyses?.variability?.series).some(s => s.series_id === series) ? series : "";
+  repeats.close();
+  state.series = kind==="repeats" ? activeRepeat(state.doc,series)?.band_id || "" :
+    kind === "flux" && list(state.doc?.analyses?.variability?.series).some(s => s.series_id === series) ? series : "";
   state.chart = kind;
   renderVisuals();
   syncUrl(false);
@@ -121,6 +127,7 @@ function syncUrl(push) {
 addEventListener("popstate", () => applyUrl(parse(location.search), { fromHistory: true }));
 
 async function applyUrl(parsed, { initial = false, fromHistory = false, report = null } = {}) {
+  repeats.close();
   const request = ++viewRequest;
   applyingView = request;
   clearTimeout(cameraTimer);
@@ -141,7 +148,8 @@ async function applyUrl(parsed, { initial = false, fromHistory = false, report =
     else if (parsed.camera) sky.setView(parsed.camera.ra, parsed.camera.dec, parsed.camera.span);
     if (request !== viewRequest) return false;
     if (parsed.chart) state.chart = parsed.chart;
-    state.series = list(state.doc?.analyses?.variability?.series).some(s => s.series_id === parsed.series) ? parsed.series : "";
+    state.series = state.chart==="repeats" ? activeRepeat(state.doc,parsed.series)?.band_id || "" :
+      list(state.doc?.analyses?.variability?.series).some(s => s.series_id === parsed.series) ? parsed.series : "";
     state.axis = parsed.axis;
     state.tableView = parsed.tableView;
     twinKey = null;
@@ -185,6 +193,7 @@ const sameRecord = (a, b) => (a?.kind || null) === (b?.kind || null) && (a?.id |
 
 // ---------------------------------------------------------------- records
 async function loadRecord(record, { camera = null, fromHistory = false, push = false } = {}) {
+  repeats.close();
   const gen = ++state.gen;
   clearFinding();
   openPanel(record && record.kind !== "constellation" ? "investigations" : "none");
@@ -406,6 +415,8 @@ function isVisible(sel) {
 }
 
 function updateFilter() {
+  repeats.close();
+  stopPlayback();
   const num = (id) => $(id).value === "" || !finite($(id).valueAsNumber) ? undefined : $(id).valueAsNumber;
   const start = num("mjd-start"), end = num("mjd-end"), waveStart = num("wave-start"), waveEnd = num("wave-end");
   const mjdBad = finite(start) && finite(end) && start > end, waveBad = finite(waveStart) && finite(waveEnd) && waveStart > waveEnd;
@@ -573,6 +584,7 @@ function pick(item, overlaps = []) {
 
 function choose(item) {
   $("overlap").hidden = true;
+  if (item.kind === "repeat") return repeats.pick(item.id);
   if (item.kind === "survey") return surveys.pick(item.id);
   if (item.kind === "target") return openRecord("target", item.id);
   if (item.kind === "reference") return select("reference", item.id === "target-seed" ? "target" : "reference");
@@ -588,7 +600,7 @@ function showOverlap(items) {
 }
 
 function onRegion(items, skyPolygon, mode) {
-  const all = orderItems([...new Map(items.filter((i) => i.kind && !["target", "survey"].includes(i.kind)).map((i) => [`${i.kind}:${i.id}`, i])).values()]);
+  const all = orderItems([...new Map(items.filter((i) => i.kind && !["target", "survey", "repeat"].includes(i.kind)).map((i) => [`${i.kind}:${i.id}`, i])).values()]);
   const plottedTotal = list(state.doc?.measurements).length + list(state.map?.layers?.detections).length;
   const plottedNow = canvasLayers().detections.length;
   state.region = { items: all, mode, sky: skyPolygon, hidden: activeFilters().length ? Math.max(0, plottedTotal - plottedNow) : 0 };
@@ -605,11 +617,12 @@ function selectVisible() {
   onRegion(sky.within([[g.left, g.top], [g.right, g.top], [g.right, g.bottom], [g.left, g.bottom]]), null, "visible area");
 }
 
-function select(kind, id, {keepPanel=false}={}) {
+function select(kind, id, {keepPanel=false,step=false}={}) {
+  if (!step) repeats.close();
   clearFinding();
   state.selection = { kind, id };
   if (kind === "observation") {
-    stopPlayback();
+    if (!step) stopPlayback();
     const epoch = epochs().find(e => e.observations.some(o => o.obs_id === id));
     const m = epoch?.observations.find(o => o.obs_id === id);
     if (m) {
@@ -621,7 +634,11 @@ function select(kind, id, {keepPanel=false}={}) {
     }
   }
   if (kind === "source") state.chart = "spectrum";
-  openTrace(kind, id, { push: true });
+  if (step) {
+    state.trace=[]; state.traceIndex=-1;
+    syncUrl(false);
+    renderInspector();
+  } else openTrace(kind, id, { push: true });
   if (!keepPanel) openPanel("investigations");
   renderVisuals();
   if (!isVisible(state.selection)) announce("Selected record is hidden by the current filters; see the filter notice.");
@@ -755,6 +772,7 @@ function renderRibbon() {
 }
 
 function setEpoch(i, { push = false } = {}) {
+  repeats.close();
   const eps = epochs();
   $("epoch-match-result").textContent = "";
   state.frame = eps[Math.max(0, Math.min(eps.length - 1, i))]?.id || null;
@@ -785,13 +803,18 @@ function stopPlayback(reason) {
   state.playRevision = (state.playRevision||0)+1;
   $("play").innerHTML = svg("play");
   $("play").setAttribute("aria-label", "Play real epochs");
+  if (state.repeatFocus) {
+    repeats.sync(native.current());
+    measurements.refresh();
+  }
   if (reason) announce(`Playback paused (${reason}).`);
 }
 
 function play() {
   surveys.pause();
   if (state.playing) return stopPlayback("by you");
-  const eps = epochs();
+  const focus=state.repeatFocus;
+  const eps = focus ? focus.rows.map(m=>({id:m.obs_id,mjd:m.mjd,observations:[m]})) : epochs();
   if (eps.length < 2) return;
   state.playing = true;
   const revision=state.playRevision=(state.playRevision||0)+1;
@@ -799,11 +822,11 @@ function play() {
   $("play").setAttribute("aria-label", "Pause playback");
   const direction = Number($("time-direction").value);
   const end = direction === 1 ? eps.length - 1 : 0;
-  let i = eps.findIndex((e) => e.id === state.frame);
+  let i = focus ? focus.index : eps.findIndex((e) => e.id === state.frame);
   if (i < 0 || i === end) i = direction === 1 ? 0 : eps.length - 1;
   const step = async () => {
     if (!state.playing || revision!==state.playRevision) return;
-    setEpoch(i);
+    if (focus) repeats.locate(i); else setEpoch(i);
     if (i === end) return stopPlayback("end of the recorded epochs");
     const next = i + direction;
     native.preload(eps[next]);
@@ -1363,6 +1386,7 @@ let twinKey = null;
 function renderVisuals() {
   state.frameIds = [...frameIds()];
   native.sync();
+  repeats.sync(native.current());
   drawMap();
   renderStrip();
   renderRibbon();
@@ -1397,6 +1421,7 @@ function setTab(tab) {
 
 function openPanel(panel) {
   const ws = document.querySelector(".workspace");
+  if (panel!=="none" && state.repeatFocus) repeats.close();
   ws.dataset.panel = panel;
   if (panel === "deep-dive") { renderDive(); loadReviews(); }
   for (const b of document.querySelectorAll(".map-tools [data-panel]")) b.setAttribute("aria-expanded", b.dataset.panel === panel);
@@ -1747,6 +1772,20 @@ function runAction(el) {
     case "judge": close(); return openRecord("target", "NASA-02");
     case "chart": openPanel("charts"); return changeChart(id);
     case "series": openPanel("charts"); return changeChart("flux", id);
+    case "repeat-band": openPanel("charts"); return changeChart("repeats",id);
+    case "repeat-inspect": return select("observation",id);
+    case "repeat-map": case "repeat-offset": case "repeat-play": return repeats.open(kind,id);
+    case "repeat-pair": {
+      const b=activeRepeat(state.doc,id);
+      if (!b?.pair || b.band_id!==id) return;
+      const available=new Set(twinContext().candidates.map(c=>c.obs_id));
+      if (!available.has(b.pair.a) || !available.has(b.pair.b)) return notice("An exposure has no recorded image checksum. Inspect its saved reading.","error");
+      stopPlayback(); repeats.close();
+      state.twinPair={a:b.pair.a,b:b.pair.b};
+      twin.setContext(twinContext());
+      openPanel("twin"); syncUrl(true);
+      return;
+    }
     case "axis": state.axis = Number(id); syncUrl(false); return renderVisuals();
     case "fit-evidence": focusField(true); return $("sky").focus({ preventScroll: true });
     case "observation": case "candidate": case "source": case "detection": close(); return select(kind, id);
@@ -1792,7 +1831,7 @@ function runAction(el) {
     case "export": return exportReport(id);
     case "export-run": if (state.doc?.run_id) download(JSON.stringify(state.doc, null, 2), `${state.doc.run_id}.json`, "application/json"); return;
     case "clear-filters": state.filters = {}; $("mjd-error").textContent = $("wave-error").textContent = ""; syncUrl(true); return render();
-    case "clear-selection": state.selection = null; state.region = null; state.trace = []; state.traceIndex = -1; syncUrl(true); return render();
+    case "clear-selection": repeats.close(); state.selection = null; state.region = null; state.trace = []; state.traceIndex = -1; syncUrl(true); return render();
     case "clear-region": state.region = null; return render();
     case "select-visible": return selectVisible();
     case "region-dialog": return regionDialog("coverage");
@@ -1879,7 +1918,7 @@ function bind() {
   $("chart-kind").onchange = () => changeChart($("chart-kind").value);
   $("chart").onchange = e => {
     if (e.target.matches("[data-series-picker]")) {
-      changeChart("flux", e.target.value);
+      changeChart(state.chart, e.target.value);
       $("chart").querySelector("[data-series-picker]")?.focus({ preventScroll: true });
     }
   };
@@ -1928,6 +1967,7 @@ function bind() {
   $("epoch-next").onclick = () => { stopPlayback(); setEpoch(epochs().findIndex((x) => x.id === state.frame) + 1, { push: true }); };
   $("show-all").onclick = () => {
     stopPlayback();
+    repeats.close();
     state.frame = null;
     native.mosaic();
     $("epoch-match-result").textContent = "";
@@ -2050,6 +2090,7 @@ function bind() {
     else {
       const tray = document.querySelector("[data-tray][aria-expanded=true]");
       if (tray) { openTray(null); tray.focus(); }
+      else if (state.repeatFocus) { repeats.close(); renderVisuals(); $("sky").focus(); }
       else if (document.querySelector(".workspace").dataset.panel !== "none") closePanel();
     }
   });

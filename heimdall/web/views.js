@@ -8,6 +8,7 @@ import { seriesEvidence } from "./variability-view.js";
 import { motionView } from "./motion-view.js";
 import { localFitView, predictionDetails } from "./fit-review.js";
 import { sceneIndex } from "./scene-view.js";
+import { repeatSummary } from "./repeat-view.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -80,6 +81,7 @@ export function answerPage(state) {
       <p>${h(reading?.text || claims?.quick_answer || (state.panelErrors.claims ? "The evidence checks could not be loaded." : "Loading the gated answer…"))}</p>
       ${para(reading?.scope)}
       ${list(reading?.available).length ? stack(reading.available.map(item => action(item.title,"chart",item.chart,item.detail))) : ""}</section>
+    ${repeatSummary(doc)}
     ${recheckView(doc, state.versions, true)}
     ${nextChecks(state)}
     ${sceneIndex(doc)}

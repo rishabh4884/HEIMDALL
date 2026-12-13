@@ -94,6 +94,7 @@
             </div>
             <p data-native="state"></p><p data-native="readout"></p>
           </section>
+          <section id="repeat-focus" aria-label="Matched visit inspection" hidden></section>
           <button id="finding-anchor" type="button" hidden></button>
           <div id="comparison-stars" aria-label="Comparison star positions" role="group" hidden></div>
           <section id="finding-readout" aria-label="Active review finding" hidden>
@@ -218,7 +219,7 @@
       <section class="chart-panel" id="chart-panel" aria-labelledby="chart-heading">
         <button type="button" class="close-panel" aria-label="Close panel" title="Close panel">×</button>
         <div class="chart-header"><div><h2 id="chart-heading"><svg><use href="#i-chart"></use></svg>Measurements</h2><p id="chart-subtitle">Select an investigation to inspect its data.</p></div>
-          <div class="chart-switch"><select id="chart-kind" aria-label="Chart type"><option value="motion">Motion</option><option value="residuals">Track residuals</option><option value="flux">Flux over time</option><option value="cadence">Wavelength by visit</option><option value="spectrum">Spectrum</option><option value="observations">Observations</option></select>
+          <div class="chart-switch"><select id="chart-kind" aria-label="Chart type"><option value="motion">Motion</option><option value="residuals">Track residuals</option><option value="flux">Flux over time</option><option value="repeats">Repeated bands</option><option value="cadence">Wavelength by visit</option><option value="spectrum">Spectrum</option><option value="observations">Observations</option></select>
           <button id="chart-table" type="button" class="quiet" aria-pressed="false">Table</button></div></div>
         <div class="window-actions"><button type="button" class="text-button" id="open-measurements-window">Open in separate window ↗</button><p id="window-status" class="compact" role="status"></p></div>
         <div id="chart"></div>

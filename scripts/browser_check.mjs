@@ -14,6 +14,7 @@ const OUT = arg("--out", mkdtempSync(join(tmpdir(), "heimdall-browser-")));
 const CHROME = arg("--chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 const WRITES = process.argv.includes("--writes"); // write-path checks (review notes); use only against a throwaway state
 const SCENE = arg("--scene-version", ""); // a pinned investigation with several fitted local images
+const REPEATS = arg("--repeat-version", ""); // at least two measured repeat bands with matched sky controls
 // --job-flow: the full durable-job journey through the UI (submit -> queued without worker -> reload/reconnect -> worker started
 // by this script with the inherited HEIMDALL_* environment -> completion -> result displayed -> a second job cancelled).
 // Only for a disposable state: it queues real jobs and starts a worker for whatever state the environment names.
@@ -555,6 +556,41 @@ try {
     await waitFor(`document.querySelector("[data-series-picker]")?.value === ${JSON.stringify(band)}`);
     await shot("passband-probe");
     return band;
+  });
+  if (REPEATS) await check("signed repeats link nearby sky, matched playback, measurement window and image pair", async () => {
+    await go("/?version="+encodeURIComponent(REPEATS));
+    await waitFor('document.querySelector("[data-action=repeat-band]")');
+    await click("[data-action=repeat-band]");
+    await waitFor('document.querySelector("#chart .sky-reference") && document.querySelector("#chart .repeat-mean")');
+    await sleep(220);
+    await shot("repeat-band");
+    const id=await evaluate('return document.querySelector("#chart [data-series-picker]").value');
+    assert(id.startsWith("RPT:") && (await text("#chart")).includes("Remove one epoch"),"missing band context");
+    await evaluate('document.querySelector(".sky-reference g").dispatchEvent(new MouseEvent("click",{bubbles:true}))');
+    await waitFor('document.querySelector("#native-layer").dataset.aligned && document.querySelector("#repeat-focus output")?.textContent.includes("this visit")');
+    const old = await evaluate('return document.querySelector("#native-layer").dataset.aligned');
+    const first = await text("#repeat-focus output");
+    await shot("repeat-sky");
+    await click("[data-repeat=next]");
+    await waitFor(`document.querySelector("#native-layer").dataset.aligned && document.querySelector("#native-layer").dataset.aligned!==${JSON.stringify(old)}`);
+    const next = await text("#repeat-focus output");
+    assert(first!==next && first.split(" · ")[0]===next.split(" · ")[0],"comparison track did not follow the visit");
+    await click("[data-repeat=play]");
+    await waitFor('document.querySelector("[data-repeat=play]").textContent==="Pause"');
+    await click("[data-repeat=play]");
+    await click("[data-repeat=plot]");
+    await evaluate(`const op=window.open.bind(window); window.open=(...args)=>(window.testRepeat=op(...args));
+      document.querySelector("#open-measurements-window").click();window.open=op;`,true);
+    await waitFor('window.testRepeat?.document.querySelector("#chart [data-series-picker]")');
+    const changed=await evaluate(`const s=window.testRepeat.document.querySelector("[data-series-picker]");
+      s.selectedIndex=(s.selectedIndex+1)%s.options.length; s.dispatchEvent(new Event("change",{bubbles:true})); return s.value;`);
+    assert(changed!==id && (await evaluate('return new URLSearchParams(location.search).get("series")'))===changed,"series did not follow child");
+    await evaluate('window.testRepeat.document.querySelector("[data-action=repeat-pair]").click()');
+    await waitFor('document.querySelector("#twin canvas")?.checkVisibility()');
+    const pair=await evaluate('return new URLSearchParams(location.search).get("twin")');
+    assert(pair===(await evaluate('return ["a","b"].map(k=>document.querySelector("[name=twin-"+k+"]").value).join(",")')),"paired images differ from the link");
+    await evaluate("window.testRepeat.close()");
+    return pair;
   });
   if (SCENE) await check("local image fits share a native pixel probe and a live companion", async () => {
     await go("/?version="+encodeURIComponent(SCENE));

@@ -18,8 +18,9 @@ export const PATTERNS = {
   review: /^(review:[a-f0-9]{24}|auto:exposure-review\/[1-9]\d{0,3})$/,
 };
 export const SELECTION_KINDS = ["observation", "product", "candidate", "source", "detection", "claim", "evidence", "reference", "manifest"];
-const CHARTS = ["motion", "residuals", "flux", "spectrum", "cadence", "observations"];
+const CHARTS = ["motion", "residuals", "flux", "repeats", "spectrum", "cadence", "observations"];
 const SERIES = /^TGT:D\d+:\d{3,6}$/;
+const REPEAT = /^RPT:D\d+:\d{3,6}$/;
 export const TABS = ["answer", "evidence", "deeper", "history"];
 export const LAYERS = ["survey", "grid", "reference", "coverage", "detections", "sources", "candidates", "tracks", "associations",
   "catalogue", "inventory", "planes", "constellations"];
@@ -106,6 +107,7 @@ export function serialize(view) {
   if (view.selection?.kind && view.selection.id) p.set("sel", `${view.selection.kind}:${view.selection.id}`);
   if (CHARTS.includes(view.chart)) p.set("chart", view.chart);
   if (view.chart === "flux" && SERIES.test(view.series)) p.set("series", view.series);
+  if (view.chart === "repeats" && REPEAT.test(view.series)) p.set("series", view.series);
   if (view.axis === 1) p.set("axis", "north");
   if (view.tableView) p.set("table", "1");
   if (view.frame) p.set("frame", view.frame);
@@ -174,6 +176,7 @@ export function parse(search) {
   }
   if (CHARTS.includes(p.get("chart"))) out.chart = p.get("chart");
   if (out.chart === "flux" && SERIES.test(p.get("series"))) out.series = p.get("series");
+  if (out.chart === "repeats" && REPEAT.test(p.get("series"))) out.series = p.get("series");
   out.axis = p.get("axis") === "north" ? 1 : 0;
   out.tableView = p.get("table") === "1";
   if (p.has("frame")) {
