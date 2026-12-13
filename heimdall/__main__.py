@@ -21,7 +21,7 @@ from .config import load_settings
 from .contracts.outcomes import ErrorCode, HeimdallError
 from .data_access.registry import default_registry
 
-USAGE = "usage: python3 -m heimdall {version|check|sources|access|coverage|investigate|target|runs|inspect|reinvestigate|validate|reproduce|skymap|playback|export|config|cache|demo}"
+USAGE = "usage: python3 -m heimdall {version|check|sources|access|coverage|investigate|target|survey-history|runs|inspect|reinvestigate|validate|reproduce|skymap|playback|export|config|cache|demo}"
 
 
 def _env_file() -> Path | None:
@@ -134,6 +134,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--out", type=Path, help="run directory (default: <state_dir>/runs/<run_id>)")
     s.add_argument("--no-svg", action="store_true")
     s.add_argument("--quiet", action="store_true")
+    s = sub.add_parser("survey-history", help="collect or replay independent 2MASS and NEOWISE catalogue histories")
+    s.add_argument("--target", help="saved target ID, or use --ra and --dec for a fixed position")
+    s.add_argument("--ra", type=float)
+    s.add_argument("--dec", type=float)
+    s.add_argument("--json", action="store_true", help="include every matched frame, quality screen and archive query")
     s = sub.add_parser("target", help="named (NASA-01..05) or coordinate-addressable target investigations")
     s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "claims", "followup", "followup-run", "report"])
     s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment")
@@ -348,6 +353,31 @@ def _run(args) -> int:
         return 0 if result["status"]["execution"] != "FAILED" else 1
     elif args.command == "data":
         return _data(engine, args)
+    elif args.command == "survey-history":
+        from .context.survey_match import anchor, position
+        from .survey_history import SurveyHistory
+        from .server import RE_TARGET
+        try:
+            if args.target and RE_TARGET.fullmatch(args.target) and args.ra is None and args.dec is None:
+                a = anchor(engine.target_result(args.target))
+            elif not args.target and args.ra is not None and args.dec is not None:
+                a = position(args.ra, args.dec)
+            else:
+                raise ValueError("Supply --target with a saved ID or both --ra and --dec.")
+        except ValueError as exc:
+            raise HeimdallError.of(ErrorCode.INPUT_INVALID, str(exc)) from None
+        result = SurveyHistory(engine.settings).get(a, collect=True)
+        if args.json:
+            _print(result, True)
+        else:
+            print(f"Infrared history · {result['status']} · {result['key']}")
+            for name, c in result["catalogues"].items():
+                print(f"{name} · {c['status']} · {c.get('reason') or c.get('association')} · "
+                      f"{c.get('n_usable_frames', '—')} usable frames · {len(c.get('visits', []))} visits")
+            for k in ("association_note", "next_check", "scope"):
+                if k in result.get("interpretation", {}):
+                    print(result["interpretation"][k])
+        return 0 if result["status"] in ("COMPLETED", "PARTIAL") else 1
     elif args.command == "target":
         return _target(engine, args)
     elif args.command == "runs":

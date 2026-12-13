@@ -66,20 +66,22 @@ def _ssl_context() -> ssl.SSLContext:
 _CONTEXT: ssl.SSLContext | None = None
 
 
-def urllib_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> HttpResponse:
+def urllib_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float, *,
+                     max_bytes: int | None = None) -> HttpResponse:
+    """A bounded caller receives at most max_bytes + 1 bytes so its validator can reject oversize responses."""
     global _CONTEXT
     if _CONTEXT is None:
         _CONTEXT = _ssl_context()
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=_CONTEXT) as resp:
-            return HttpResponse(status=resp.status, body=resp.read(), headers=dict(resp.headers))
+            return HttpResponse(status=resp.status, body=resp.read() if max_bytes is None else resp.read(max_bytes + 1), headers=dict(resp.headers))
     except urllib.error.HTTPError as exc:
         # An HTTPError owns the response socket: read what is needed, then always close it (repeated 5xx/429 answers otherwise leak
         # one open response each until garbage collection).
         try:
             try:
-                body = exc.read()
+                body = exc.read() if max_bytes is None else exc.read(max_bytes + 1)
             except OSError:
                 body = b""
             return HttpResponse(status=exc.code, body=body, headers=dict(exc.headers or {}))

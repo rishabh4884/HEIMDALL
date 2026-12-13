@@ -17,6 +17,10 @@ HEIMDALL's own source code is released under the MIT License (see `LICENSE`). Th
 | **CDS VizieR**, catalogue VI/49 (CDS and the CfA mirror) | IAU constellation boundaries | Davenhall A.C. & Leggett S.K. 1989, *Constellation Boundary Data*, CDS catalogue VI/49 (boundaries of Delporte 1930). "This research has made use of the VizieR catalogue access tool, CDS, Strasbourg, France." Ochsenbein et al. 2000, A&AS 143, 23. |
 | **HiPS** (Hierarchical Progressive Surveys, IVOA standard) | Tiling scheme of the all-sky imagery | Fernique et al. 2015, A&A 578, A114. |
 
+### Additional infrared survey data
+
+The [2MASS Point Source Catalog](https://www.ipac.caltech.edu/2mass/releases/allsky/doc/ancillary/pscformat.html) is a product of the Two Micron All Sky Survey, a joint project of the University of Massachusetts and IPAC at Caltech, funded by NASA and the National Science Foundation. The [NEOWISE single-exposure source database](https://wise2.ipac.caltech.edu/docs/release/neowise/expsup/sec2_1a.html) is a product of the NEOWISE project at the Jet Propulsion Laboratory, California Institute of Technology, funded by NASA. Both are queried through NASA/IPAC IRSA. Please follow the archives’ acknowledgement instructions when publishing results.
+
 ## Software
 
 | Package | License | Citation |

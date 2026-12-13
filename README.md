@@ -52,6 +52,10 @@ expected positions, bounded epoch-balanced retrieval, forced photometry and regi
 null references, a blind pipeline run on the same exposures, and competing hypotheses with evidence. Method, limits and reproduction: `docs/NASA_TARGETS.md`;
 measured outcomes: `docs/NASA_TARGET_MATRIX.md`; requirements: `docs/REQUIREMENTS_LEDGER.md`; acceptance scenarios: `docs/NASA_ACCEPTANCE.md`.
 
+## Other survey observations
+
+Use `python3 -m heimdall survey-history --target NASA-02` or supply `--ra` and `--dec` to look up 2MASS and NEOWISE photometry. [Survey history](docs/SURVEY_HISTORY.md) documents the independent quality screens, per-visit measurements, separate neighbouring positions and limits.
+
 ## Web workbench
 
 ```bash
