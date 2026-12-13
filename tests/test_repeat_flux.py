@@ -67,6 +67,111 @@ def bands(rows, cfg=None):
     return out["bands"]
 
 
+def stamp(m, f=None, s=None):
+    """Three usable pixels, test one change at index 1."""
+    scene = m["local_scene"]
+    value, error = scene["flux_ujy"], scene["formal_sigma_ujy"]
+    scene["stamp"] = {"size": 2, "data_mjy_sr": [7.0, 9.0, None, 1.0]}
+    scene["pixel_omissions"] = {
+        "method": "joint_pixel_omissions/1",
+        "n": 3,
+        "flux_ujy": [value, value if f is None else f, None, value],
+        "sigma_ujy": [error, error if s is None else s, None, error],
+    }
+    return m
+
+
+class RepeatedPixelTests(unittest.TestCase):
+    def test_losing_precision_without_moving_flux_is_a_distinct_two_visit_check(self):
+        a, b = stamp(row(0, 4), s=2.0), stamp(row(1, 4))
+        orig = deepcopy([a, b])
+        band = bands([a, b])[0]
+        self.assertEqual([a, b], orig)
+        self.assertEqual(band["status"], "REPEAT_SIGNAL")
+        self.assertIn("without one pixel", band["reasons"][1])
+        self.assertNotIn("conditional_limit_ujy", band["estimate"])
+        q = band["estimate"]["pixel_stress"]
+        self.assertEqual(q["coverage"], "COMPLETE")
+        self.assertEqual(q["n_tests"], 6)
+        self.assertEqual(q["check"], "PRECISION")
+        p = q["inspect"]
+        self.assertEqual((p["obs_id"], p["index"]), ("read-0", 1))
+        self.assertEqual(p["shift_sigma"], 0.0)
+        self.assertAlmostEqual(p["information_loss"], 0.75)
+        self.assertAlmostEqual(p["epoch_snr"], 2.0)
+        self.assertAlmostEqual(p["flux_ujy"], 4.0)
+        self.assertGreater(p["snr"], 3.0)
+        self.assertGreater(q["reference"]["snr"], p["snr"])
+        self.assertEqual(bands([stamp(row(0, 4)), b])[0]["status"], "REPEAT_SIGNAL")
+
+    def test_one_omission_at_a_time_recomputes_weights_at_both_levels(self):
+        rows = [stamp(row(0, 5.0, epoch=0), f=2.0, s=2.0), stamp(row(1, 5.0, epoch=0)), stamp(row(2, 5.0))]
+        fit = bands(rows)[0]["estimate"]
+        q = fit["pixel_stress"]
+        self.assertEqual(q["n_tests"], 9)
+        p = q["exposures"][0]["largest_shift"]
+        self.assertAlmostEqual(p["epoch_snr"], 4.4 / 1.2)
+        self.assertAlmostEqual(p["flux_ujy"], (4.4 / 1.44 + 5) / (1 / 1.44 + 1))
+        self.assertAlmostEqual(
+            p["sigma_ujy"],
+            math.hypot(1 / math.sqrt(1 + 1 / 1.44), p["flux_ujy"] * fit["common_systematic_fraction"]),
+        )
+        self.assertAlmostEqual(fit["flux_ujy"], 5.0)
+        self.assertAlmostEqual(fit["alternate"]["flux_ujy"], 5.0)
+        self.assertEqual(q["check"], "BRIGHTNESS")
+        self.assertEqual(q, bands(rows[::-1])[0]["estimate"]["pixel_stress"])
+
+    def test_single_pixel_can_remove_combined_support_or_manufacture_it(self):
+        b = bands([stamp(row(0, 4), f=0.1), stamp(row(1, 4))])[0]
+        p = b["estimate"]["pixel_stress"]
+        self.assertEqual(p["check"], "COMBINED_LOSS")
+        self.assertEqual(p["n_below"], 1)
+        self.assertEqual(p["n_at_or_above"], 5)
+        self.assertLess(p["inspect"]["snr"], 3)
+        b = bands([stamp(row(0, 2), f=2.5), stamp(row(1, 2))])[0]
+        self.assertEqual(b["status"], "CHECK_PIXELS")
+        self.assertEqual(b["estimate"]["pixel_stress"]["check"], "COMBINED_GAIN")
+        self.assertNotIn("conditional_limit_ujy", b["estimate"])
+        self.assertLess(b["estimate"]["snr"], 3)
+
+    def test_malformed_mask_and_older_summaries_never_imply_full_coverage(self):
+        a, b = stamp(row(0, 4)), stamp(row(1, 4))
+        del a["local_scene"]["pixel_omissions"]
+        a["local_scene"]["most_influential_pixel"] = {
+            "index": 0,
+            "flux_without_ujy": 8.0,
+            "sigma_without_ujy": 1.2,
+        }
+        b["local_scene"]["pixel_omissions"]["flux_ujy"][2] = 9.0
+        p = bands([a, b])[0]["estimate"]["pixel_stress"]
+        self.assertEqual(p["n_tests"], 1)
+        self.assertEqual(p["coverage"], "PARTIAL")
+        # Flux increases, but the disagreement between visits inflates its error faster.
+        self.assertEqual(p["check"], "COMBINED_LOSS")
+        self.assertIn("visits disagree", p["reason"])
+        self.assertGreater(p["inspect"]["flux_ujy"], p["reference"]["flux_ujy"])
+        self.assertGreater(p["inspect"]["inflation"], p["reference"]["inflation"])
+        self.assertEqual(p["exposures"][0]["snr_by_pixel"], [p["inspect"]["snr"], None, None, None])
+        self.assertEqual([r["coverage"] for r in p["exposures"]], ["LARGEST_SHIFT_ONLY", "MISSING"])
+        a["local_scene"]["most_influential_pixel"]["index"] = 2
+        self.assertEqual(bands([a, b])[0]["estimate"]["pixel_stress"]["coverage"], "UNAVAILABLE")
+
+    def test_off_position_noise_changes_the_visit_and_not_the_information_fraction(self):
+        a = stamp(row(0, 7.0), s=2.0)
+        a["local_scene"]["off_position"]["scatter_snr"] = 1.5
+        p = bands([a, stamp(row(1, 7.0))])[0]["estimate"]["pixel_stress"]["inspect"]
+        self.assertAlmostEqual(p["epoch_snr"], 7 / 3)
+        self.assertAlmostEqual(p["information_loss"], 0.75)
+
+    def test_bad_fit_checks_keep_priority_over_omission_screen(self):
+        a = stamp(row(0, 4), s=2.0)
+        a["local_scene"]["flags"] = ["PSF_RESIDUAL"]
+        b = bands([a, stamp(row(1, 4))])[0]
+        self.assertEqual(b["status"], "REVIEW")
+        self.assertIn("model warning", b["reasons"][0])
+        self.assertIn("without one pixel", b["reasons"][1])
+
+
 class SignedRepeats(unittest.TestCase):
     def test_preserves_negative_flux_and_does_not_change_main_claim(self):
         v = analyse_variability([row(0, -1.0), row(1, 1.0), row(2, 0.0)], EngineConfig())

@@ -16,7 +16,7 @@ from scipy.optimize import least_squares
 from .detection import MJY_TO_UJY, _amp_sigma, _cut, fit_psf
 from .sky_controls import sky_controls
 
-METHOD = "local_scene/2"
+METHOD = "local_scene/3"
 MAX_NEIGHBOURS = 8
 MAX_CONDITION = 1e5
 MAX_CORRELATION = 0.95
@@ -69,7 +69,13 @@ def solve_scene(data, weights, profiles, *, check_shape=True):
     worst = int(np.argmax(np.abs(influence)))
     where = np.flatnonzero(use)[worst]
     fraction = float(np.max(np.abs(influence)) / errors[0])
-    omitted_sigma = math.sqrt(cov[0, 0] + inverse[0, worst] ** 2 / (1 - leverage[worst]))
+    # Sherman–Morrison downdate of the *joint* covariance, including sky and
+    # neighbours. A sample with a tiny residual can still carry most of the
+    # information. The weakest S/N need not coincide with the largest shift.
+    without_flux = beta[0] - influence
+    without_sigma = np.sqrt(cov[0, 0] + inverse[0] ** 2 / (1 - leverage))
+    if not (np.isfinite(without_sigma).all() and np.isfinite(without_flux).all()):
+        raise UnresolvedScene("A pixel omission exceeds the numerical range.")
     discrepancy = float(normal_resid[worst] / math.sqrt(1 - leverage[worst]))
     correlation = cov[0, : len(profiles)] / (errors[0] * errors[: len(profiles)])
     chi2 = float(normal_resid @ normal_resid)
@@ -98,8 +104,10 @@ def solve_scene(data, weights, profiles, *, check_shape=True):
         "condition": float(s[0] / s[-1]),
         "worst_pixel": int(where),
         "max_change_sigma": fraction,
-        "omitted_flux": float(beta[0] - influence[worst]),
-        "omitted_sigma": omitted_sigma,
+        "omitted_flux": float(without_flux[worst]),
+        "omitted_sigma": float(without_sigma[worst]),
+        "without_flux": without_flux,
+        "without_sigma": without_sigma,
         "discrepancy": discrepancy,
         "valid": use,
         "fitted": fitted,
@@ -216,6 +224,36 @@ def _stamp(values, valid):
     return result.ravel().tolist()
 
 
+def pixel_omissions(result, factor):
+    """Store full-precision deletions in native row order for subsequent band tests."""
+    valid = result["valid"]
+    indices = np.flatnonzero(valid)
+    flux = result["without_flux"] * factor
+    sigma = result["without_sigma"] * factor
+    snr = flux / sigma
+    loss = 1 - (result["sigma"][0] * factor / sigma) ** 2
+    if not all(np.isfinite(x).all() for x in (flux, sigma, loss, snr)):
+        raise UnresolvedScene("A pixel omission cannot be converted to a finite flux and error.")
+
+    def plane(values):
+        out = np.full(valid.size, None, dtype=object)
+        out[indices] = values
+        return out.tolist()
+
+    return {
+        "method": "joint_pixel_omissions/1",
+        "n": int(indices.size),
+        "min_snr": float(snr.min()),
+        "min_snr_index": int(indices[np.argmin(snr)]),
+        "max_snr": float(snr.max()),
+        "max_snr_index": int(indices[np.argmax(snr)]),
+        "max_information_loss": float(np.clip(loss.max(), 0, 1)),
+        "max_loss_index": int(indices[np.argmax(loss)]),
+        "flux_ujy": plane(flux),
+        "sigma_ujy": plane(sigma),
+    }
+
+
 def control_grid(analysis, forced, config, saturation_flags):
     """Fixed off-centre fits, without choosing positions based on their measured flux.
 
@@ -325,6 +363,7 @@ def scene_check(analysis, forced, neighbours, config, *, saturated=False, satura
             sigma = float(result["sigma"][0] * factor)
             if not (math.isfinite(flux) and math.isfinite(sigma) and sigma > 0 and forced.flux_sigma_ujy > 0):
                 raise UnresolvedScene("The flux conversion has no finite positive uncertainty.")
+            pixel_test = pixel_omissions(result, factor)
 
             def render(k, dx, dy):
                 px, py = positions[k]
@@ -384,7 +423,7 @@ def scene_check(analysis, forced, neighbours, config, *, saturated=False, satura
         "status": "REVIEW" if flagged else "MEASURED",
         "flags": flagged,
         "off_position": grid,
-        "sky_controls": sky_controls(analysis,forced,config,saturation_flags),
+        "sky_controls": sky_controls(analysis, forced, config, saturation_flags),
         "psf": img.psf.describe(),
         "perturbations": probes,
         "neighbour_fit": shifted,
@@ -402,6 +441,7 @@ def scene_check(analysis, forced, neighbours, config, *, saturated=False, satura
         "target_max_correlation": target_correlation,
         "neighbours": sources,
         "sky_plane_mjy_sr": result["values"][-3:].tolist(),
+        "pixel_omissions": pixel_test,
         "most_influential_pixel": {
             "index": result["worst_pixel"],
             "max_change_sigma": result["max_change_sigma"],

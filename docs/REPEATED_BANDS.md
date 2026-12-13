@@ -50,3 +50,29 @@ In **Investigation**, select **Repeated bands**, or choose **Measurements → Re
 **Play matched visits** advances only through this band's recorded exposures. Time direction, speed and the FITS range lock apply. **Compare pair** opens the closest matched wavelengths on the common sky grid. Any restrictions on difference imaging still apply. **Remove one epoch** shows what remains after omitting each complete epoch. Select its date to inspect the first omitted exposure.
 
 **Show sky checks** places the retained comparison locations on the current image. The plot's ring is north up, east left. The sky map follows the current sky projection. Choose a ring point to locate the corresponding sightline. The readout gives its weighted mean and its individual flux on this visit. Blue indicates values above the local median, violet below. A hollow circle in the plot lacks a complete set of inputs. The same offset stays selected on previous and next visits. Choose **Band plot** to return, **Inspect image** for the local pixel fits or press Escape to leave this inspection.
+
+## What happens if a pixel is left out
+
+In `local_scene/3` each valid native pixel has its own joint leave-one-out flux and formal uncertainty. Omit one row of the whitened linear design. For a row with leverage h, whitened residual r and target row of the design pseudoinverse a, the flux correction is −a r / (1 − h) and the variance increment is a² / (1 − h). Direct refits with a background gradient, a neighbouring star, nonuniform weights and two excluded pixels check both expressions. The fraction of formal flux information lost is 1 − (σ / σ_without)². It measures precision and is independent of whether the pixel is an outlier. These diagnostics assume the same positions, templates, masks and independent input variances as the original fit.
+
+In `signed_repeats/1.1-provisional` the saved alternate fit still uses the primary weights. A separate reference fit weights the local measurements by their own errors. For each usable pixel, replace just that exposure with its joint refit, recalculate weights within its epoch and between epochs, then recalculate disagreement and the common fractional error floor. The off-position and field scales stay fixed. No other exposure loses a pixel in the same test. The stored array `estimate.pixel_stress.exposures[].snr_by_pixel` matches the native stamp row order. The omission trials reuse nearly all their input pixels and must never be counted as independent experiments.
+
+**Check pixels** identifies a crossing of the positive 3σ screen, a strongly negative excursion, a change of at least three original errors and 20% of the larger absolute flux, or a change of side under local weights alone. Existing model, field and whole-visit warnings retain priority. A two-epoch fit which loses one individual visit's precision while keeping combined support gets a note. Deleting a pixel can never manufacture an accepted source or a stronger limit. Missing tests are labelled unavailable. Older images with only the largest-change fit yield partial coverage when reanalysed. Rechecking stored numbers cannot recover unrecorded detector information.
+
+### Checks on real and simulated images
+
+The 48-exposure investigation at ICRS (150.1°, +2.2°) included two visits near 0.8105 µm. The local self-weighted mean was 128.54 ± 22.92 µJy (S/N 5.61). Omitting native zero-based pixel (29, 29) of `2025W17_4B_0043_2D1` increased the mean to 164.04 ± 56.04 µJy (S/N 2.93). The scatter factor rose from 1.00 to 2.01. This was the only one of 235 trials to cross below three. Inspect the second visit and independent images before attributing the light to an object. Across 288 measured exposures in eight directions there were 225 fitted stamps with 26,565 usable pixel tests and 6,787 one-at-a-time tests in 27 combined bands.
+
+Run `PYTHONPATH=. python3 scripts/validate_pixel_stress.py --trials 500 --seed 120344`. These generated pairs share detector phases and noise between scenarios. Each pair has two independent images and a known Gaussian PSF. The test isolates the deletion screen by using the same nominal and local fits. The source brightness is fixed using the average formal error of the two renderings. A spike adds nine detector errors at the centre.
+
+| Scenario | Passed visit omissions | Combined support lost | Large brightness shift only | Single visit precision note | No pixel warning |
+|---|---:|---:|---:|---:|---:|
+| Empty | 0 | 0 | 0 | 0 | 0 |
+| 4σ per visit, PSF σ 0.80 px | 354 | 20 | 0 | 219 | 115 |
+| 7σ per visit, PSF σ 0.80 px | 498 | 4 | 0 | 2 | 492 |
+| 7σ per visit, PSF σ 0.46 px | 499 | 5 | 44 | 123 | 327 |
+| 4σ plus one spike | 162 | 126 | 36 | 0 | 0 |
+| No source, spike in both images | 480 | 480 | 0 | 0 | 0 |
+| Unrelated 7σ light at the same position | 498 | 4 | 0 | 2 | 492 |
+
+The 219 marginal precision cases motivated the advisory treatment. Even a real steady source can trigger a warning, especially with undersampling. Unrelated light with the exact same profile and position is indistinguishable in this test. These counts describe this simulation only.

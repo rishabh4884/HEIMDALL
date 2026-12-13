@@ -14,6 +14,7 @@ from heimdall.engine.scene import (
     UnresolvedScene,
     _blur,
     move_neighbour,
+    pixel_omissions,
     scene_check,
     solve_scene,
 )
@@ -46,6 +47,35 @@ class SolverTests(unittest.TestCase):
         self.assertEqual(result["dof"], 115)
         self.assertFalse(result["valid"][4, 4])
         self.assertLess(abs(result["target_correlations"][1]), 1.0)
+
+    def test_all_joint_pixel_omissions_match_explicit_refits(self):
+        rng = np.random.default_rng(336911)
+        data = self.data + rng.normal(size=self.data.shape)
+        data[2, 3] = np.nan
+        result = solve_scene(data, self.w, [self.a, self.b])
+        factor = 6.32
+        omit = pixel_omissions(result, factor)
+        self.assertEqual(omit["n"], 119)
+        json.dumps(omit, allow_nan=False)
+        snr, loss = {}, {}
+        for index, valid in enumerate(result["valid"].ravel()):
+            if not valid:
+                self.assertIsNone(omit["flux_ujy"][index])
+                self.assertIsNone(omit["sigma_ujy"][index])
+                continue
+            weights = self.w.copy()
+            weights.ravel()[index] = 0
+            direct = solve_scene(data, weights, [self.a, self.b])
+            self.assertAlmostEqual(omit["flux_ujy"][index], direct["values"][0] * factor, places=8)
+            self.assertAlmostEqual(omit["sigma_ujy"][index], direct["sigma"][0] * factor, places=8)
+            snr[index] = direct["values"][0] / direct["sigma"][0]
+            loss[index] = 1 - (result["sigma"][0] / direct["sigma"][0]) ** 2
+        self.assertAlmostEqual(omit["max_information_loss"], max(loss.values()))
+        self.assertEqual(omit["max_loss_index"], max(loss, key=loss.get))
+        self.assertAlmostEqual(omit["min_snr"], min(snr.values()))
+        self.assertEqual(omit["min_snr_index"], min(snr, key=snr.get))
+        self.assertAlmostEqual(omit["max_snr"], max(snr.values()))
+        self.assertEqual(omit["max_snr_index"], max(snr, key=snr.get))
 
     def test_pixel_omission_matches_direct_fit_and_refitted_covariance(self):
         self.data[5, 5] += 8.0
