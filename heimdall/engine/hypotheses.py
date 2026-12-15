@@ -149,7 +149,9 @@ def p_no_known_body(ctx: Ctx) -> PredResult:
     if st == "EXCLUDED_BY_MOTION":
         return PredResult(CONTRADICTS, ids, "fixed within the association gate over the epoch gap: no inner-system body moves so little")
     if st == "PROBABLE_MATCH":
-        return PredResult(NEUTRAL, ids, "a known body matches part of the detections; the rest is unexplained")
+        return PredResult(NEUTRAL, ids, it.value.get("note") or "a known body matches part of the detections")
+    if it.value.get("reason"):
+        return PredResult(NEUTRAL, ids, it.value["reason"])
     return PredResult(NEUTRAL, ids, "no known body predicted within tolerance; this does not establish an unknown body (bodies fainter than V = 21 or "
                                     "without magnitude parameters are not queried)")
 

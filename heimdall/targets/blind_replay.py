@@ -12,6 +12,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+from ..context import CachedService
 from ..contracts import ErrorCode, HeimdallError
 from ..data_access.frozen_images import SOURCE_ID, FrozenImages, locate, verified_files
 from ..dataservice.schemas import JobState
@@ -148,8 +149,7 @@ def _stored_runs(engine, payload):
     """CLI runs and portable saved searches have no local queue entry."""
     svc = engine.data_service()
     job = svc.jobs.get(svc.jobs.job_id(KIND, payload))
-    if job and job["state"] == JobState.COMPLETE:
-        yield (job.get("result") or {}).get("run_id"), job["job_id"]
+    queued = (job.get("result") or {}).get("run_id") if job and job["state"] == JobState.COMPLETE else None
     for path in sorted(engine.store.root.glob("R*/manifest.json"), reverse=True):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -158,9 +158,34 @@ def _stored_runs(engine, payload):
                 and manifest.get("replay") == payload
                 and manifest.get("run_id") == path.parent.name
             ):
-                yield path.parent.name, None
+                yield path.parent.name, job["job_id"] if path.parent.name == queued else None
         except (OSError, ValueError):
             continue
+    if queued:
+        yield queued, job["job_id"]
+
+
+def _context_hash(result):
+    context = result.get("context") or {}
+    sb = (context.get("small_bodies") or {}).get("queries") or []
+    gaia = context.get("gaia") or {}
+    return canonical_hash(
+        [
+            gaia.get("status"),
+            gaia.get("stars"),
+            [[q["obs_id"], q.get("params"), q["status"], q.get("response_sha256")] for q in sb],
+        ]
+    )
+
+
+def _matches(result, run_id, payload):
+    replay = result.get("replay") or {}
+    return (
+        result.get("run_id") == run_id
+        and replay.get("request") == payload
+        and replay.get("context_hash") == _context_hash(result)
+        and result.get("results_hash") == canonical_hash(scientific_core(result))
+    )
 
 
 def _existing(engine, payload):
@@ -171,11 +196,7 @@ def _existing(engine, payload):
         seen.add(run_id)
         try:
             result = engine.load(engine.store.root / run_id)
-            if (
-                result.get("run_id") != run_id
-                or (result.get("replay") or {}).get("request") != payload
-                or result.get("results_hash") != canonical_hash(scientific_core(result))
-            ):
+            if not _matches(result, run_id, payload):
                 continue
             return summary(result) | {"readiness": "READY", "reused": True, "job_id": job_id}
         except (OSError, ValueError, KeyError, TypeError, AttributeError, HeimdallError):
@@ -220,20 +241,72 @@ def submit(engine, version, band_id=None, validate=False, *, source_hash=None):
     return status(engine, job["job_id"])
 
 
+def submit_solar(engine, run_id):
+    """Request a new sibling search. Only SB Ident can go online.
+
+    Rebuild the query geometry from the verified images. Never fetch an
+    address taken from an archived result or supplied by the browser.
+    """
+    if not isinstance(run_id, str) or not re.fullmatch(r"R\d{8}T\d{6}-[0-9a-f]{8}", run_id):
+        _invalid("Choose a completed local image search.")
+    if engine.settings.offline:
+        _invalid("Solar System lookups require an online worker.")
+    run = engine.load(engine.store.root / run_id)
+    payload = (run.get("replay") or {}).get("request")
+    if not payload or run.get("data_origin") != "REAL" or not _matches(run, run_id, payload):
+        _invalid("Select an intact search of real saved images.")
+    queries = ((run.get("context") or {}).get("small_bodies") or {}).get("queries") or []
+    if not any(q.get("params") and q.get("status") != "COMPLETED" for q in queries):
+        _invalid("There are no missing Solar System queries with usable observer geometry.")
+    verified, doc, products, cal, _, _ = _request(
+        engine, payload["version"], payload["band_id"], payload["run_validation"]
+    )
+    if verified != payload or doc["data_origin"] != "REAL":
+        _invalid("Start a new image search with the current method before requesting ephemerides.")
+    _, missing = _files(engine, products, cal)
+    if missing:
+        _invalid(f"Restore the original files first. Missing or changed input {missing[0]['id']}.")
+    service = engine.data_service()
+    job, _ = service.jobs.submit(KIND, payload | {"solar_parent": run_id})
+    return status(engine, job["job_id"])
+
+
 def status(engine, job_id):
     out = field_status(engine, job_id)
     if out.get("readiness") == "PREPARING":
-        out["message"] = "Searching the saved image set locally. No archive downloads are required."
-    out["note"] = "No position comparison is available until the local search completes."
+        job = engine.data_service().jobs.get(job_id)
+        out["message"] = (
+            "Checking missing positions with JPL one exposure at a time. Images stay local."
+            if job["payload"].get("solar_parent")
+            else "Searching the saved image set locally. No archive downloads are required."
+        )
+    out["note"] = (
+        "The position comparison is stored separately from the original investigation."
+        if out.get("run")
+        else "No position comparison is available until the local search completes."
+    )
     return out
 
 
-def execute(engine, payload, progress=None, *, save=True):
+def execute(engine, payload, progress=None, *, save=True, collect_solar=False, solar_parent=None):
     validated, doc, products, cal, ms, region = _request(
         engine, payload["version"], payload["band_id"], payload["run_validation"]
     )
     if validated != payload:
         _invalid("The pinned inputs, method or configuration changed. Preview the search again.")
+    if collect_solar and (engine.settings.offline or doc["data_origin"] != "REAL"):
+        _invalid("Solar System lookups require an online worker and real images.")
+    solar = None
+    if collect_solar:
+        solar = CachedService(
+            "jpl_sbident",
+            replace(
+                engine.settings,
+                request_timeout_s=max(120.0, engine.settings.request_timeout_s),
+                max_retries=0,
+            ),
+            min_interval_s=max(2.0, engine.config.context.sb_min_interval_s),
+        )
     with tempfile.TemporaryDirectory(prefix="heimdall-field-") as stage:
         files, missing = _files(engine, products, cal, stage)
         if missing:
@@ -262,6 +335,7 @@ def execute(engine, payload, progress=None, *, save=True):
             engine.validation,
             progress,
             capture_search=True,
+            solar_service=solar,
         )
         result = pipe.run(req)
         recorded = {o["obs_id"]: o.get("product_checksum") for o in result.get("observations", [])}
@@ -274,11 +348,23 @@ def execute(engine, payload, progress=None, *, save=True):
         compared = compare_search(
             result, ms, pipe.search_images, engine.config.temporal.wavelength_tolerance_fraction
         )
+    context = result.get("context") or {}
+    sb = (context.get("small_bodies") or {}).get("queries") or []
+    # Identify the data actually used for interpretation, whether loaded
+    # from local cache or fetched after an explicit ephemeris request.
     result["replay"] = {
         "request": payload,
         "comparison": compared,
-        "acquisition": "Local SHA-256 verified copies. Catalogue and ephemeris context use cached responses only.",
+        "context_hash": _context_hash(result),
+        "acquisition": "Locally verified images and calibrations. See context for catalogue and ephemeris sources.",
     }
+    if collect_solar:
+        result["solar_lookup"] = {
+            "parent": solar_parent,
+            "requested": len(sb),
+            "from_cache": sum(bool(q["from_cache"]) for q in sb),
+            "completed": sum(q["status"] == "COMPLETED" for q in sb),
+        }
     result["results_hash"] = canonical_hash(scientific_core(result))
     run_dir = None
     if save:
@@ -310,7 +396,9 @@ def make_handler(engine):
 
         progress("inputs", "Verifying archived images and calibrations")
         try:
-            result, _ = execute(engine, job["payload"], progress)
+            payload = dict(job["payload"])
+            parent = payload.pop("solar_parent", None)
+            result, _ = execute(engine, payload, progress, collect_solar=bool(parent), solar_parent=parent)
         except HeimdallError as exc:
             return service.jobs.transition(
                 jid,

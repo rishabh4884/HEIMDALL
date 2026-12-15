@@ -33,6 +33,7 @@ Endpoints (prefix ``/api/v1``):
   POST /runs                           explicit blind field run {"ra","dec","radius"<=0.5,"detectors","max_observations"<=32,"cutout_size_deg"}
                                        -> 200 stored identical run, or 202 durable FIELD_INVESTIGATION job
   GET  /runs/{run_id}                  a saved blind-pipeline run (heimdall investigation.json)
+  POST /runs/{run_id}/ephemerides      {}    fill missing JPL checks on a new search of the same local images
   GET  /jobs[?state=&kind=&limit=]     job list
   GET  /jobs/{job_id}                  job status (target jobs: the investigation status or completed result)
   POST /jobs/{job_id}/cancel
@@ -399,6 +400,12 @@ class Api:
             return self.submit(body or {})
         if route == ("POST", "runs") and len(p) == 1:
             return self.submit_run(body or {})
+        if route == ("POST", "runs") and len(p)==3 and p[2]=="ephemerides":
+            from .targets.blind_replay import submit_solar
+            if body!={} or query or not RE_RUN.fullmatch(p[1]):
+                raise ApiError(400,"INPUT_INVALID","Choose a saved search. The worker derives all JPL query parameters.")
+            out=submit_solar(self.engine,p[1])
+            return (202 if out.get("readiness")=="PREPARING" else 200),out
         if route == ("GET", "runs") and len(p) == 1:
             runs = sorted(self.engine.store.list(), key=lambda r: r.get("created_at") or "", reverse=True)
             return 200, {"runs": [{k: v for k, v in row.items() if k != "path"} for row in runs[:200]]}

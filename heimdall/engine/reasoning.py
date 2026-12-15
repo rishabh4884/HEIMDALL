@@ -378,9 +378,9 @@ def _alternatives(ev: Evidence, checks: dict[str, Check], cell: Validity, config
         if st == "CONFIRMED_MATCH":
             add("known_solar_system_object", f"{description}: {ko['name']}", AlternativeState.SUPPORTED, ref)
         elif st == "PROBABLE_MATCH":
-            add("known_solar_system_object", f"{description}: {ko['name']} (one image)", AlternativeState.PLAUSIBLE_UNTESTED)
+            add("known_solar_system_object", f"{description}: {ko['name']}. {ko.get('note') or 'Identity remains uncertain.'}", AlternativeState.PLAUSIBLE_UNTESTED)
         elif st == "NO_MATCH":
-            add("known_solar_system_object", description, AlternativeState.RULED_OUT, ref)
+            add("known_solar_system_object", f"{description}. {ko.get('reason') or 'No match within the search limits.'}", AlternativeState.RULED_OUT, ref)
         elif st == "EXCLUDED_BY_MOTION":
             add("known_solar_system_object", description, AlternativeState.RULED_OUT,
                 [EvidenceRef(kind=EvidenceKind.MEASUREMENT, ref_id=f"{cid}:positions")])

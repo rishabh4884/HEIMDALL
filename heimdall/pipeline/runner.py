@@ -46,7 +46,7 @@ from ..engine.stats import bonferroni
 from ..engine.temporal import SeriesPoint, build_epochs, build_series, iso_utc, photometric_error_model, variability_test
 from ..context import CachedService
 from ..context.gaia import GaiaCatalogue, match_position
-from ..context.small_bodies import (SBIDENT_URL, SmallBodyIdentifier, confirm_across_subjects, match_detections,
+from ..context.small_bodies import (SBIDENT_URL, SmallBodyIdentifier, confirm_across_subjects, match_detections, search_radius,
                                     subject_status)
 from ..engine.skygeom import offsets_arcsec
 from ..engine.stats import chi2_significance
@@ -54,7 +54,7 @@ from ..ingest.spherex import read_spherex_mef
 from .interfaces import ComputationStatus
 from .results import INVESTIGATION_SCHEMA, canonical_hash, plain, scientific_core
 
-PIPELINE_VERSION = "1.1.0"
+PIPELINE_VERSION = "1.1.1"
 STAGES = ("discovery", "selection", "retrieval", "calibration", "ingestion", "detection", "epochs", "association",
           "photometry", "source_analysis", "transients_and_linking", "context", "validation", "reasoning", "investigation", "outputs")
 GLOBAL_UNAVAILABLE = [
@@ -114,13 +114,15 @@ def _now() -> str:
 
 class InvestigationPipeline:
     def __init__(self, source: DataSource, config: EngineConfig, settings: Settings,
-                 registry: validation.ValidationRegistry | None = None, progress=None, *, capture_search=False) -> None:
+                 registry: validation.ValidationRegistry | None = None, progress=None, *, capture_search=False,
+                 solar_service=None) -> None:
         self.source = source
         self.config = config
         self.settings = settings
         self.registry = registry or validation.ValidationRegistry(None)
         self.progress = progress
         self.search_images = {} if capture_search else None
+        self.solar_service = solar_service
         self.events: list[dict] = []
         self.stages: list[dict] = []
         self._t0: dict[str, float] = {}
@@ -518,11 +520,10 @@ class InvestigationPipeline:
         rec = self._start("context")
         context: dict = {"gaia": None, "small_bodies": None, "registration_vs_gaia": []}
         gaia_match: dict[str, dict] = {}
-        known: dict[str, dict] = {}
         sb_queries, sb_matches = {}, []
         watch = cfg.significance.watch_sigma
-        # Known-object queries are needed only where a small body could be the explanation: transients, tracks and
-        # movers seen within one epoch. A source fixed within arcseconds across epochs cannot be a small body.
+        # Prioritise ephemeris checks for transient, track and short-baseline motion candidates.
+        # Other sources may have incomplete coverage and are never cleared by position alone.
         subjects = set(in_track) | {s for s, t in transient_tests.items() if t.status == "TRANSIENT_LIKE"} | {
             c.source_id for c in clusters if source_ctx[c.source_id]["motion"].status == "COMPLETED"
             and source_ctx[c.source_id]["n_epochs"] == 1
@@ -563,13 +564,16 @@ class InvestigationPipeline:
                                "stars": [{"source_id": s.source_id, "ra": s.ra, "dec": s.dec, "ref_epoch": s.ref_epoch,
                                           "g_mag": s.g_mag, "pmra": s.pmra, "pmdec": s.pmdec, "parallax": s.parallax}
                                          for s in gq.stars]}
-            sbi = SmallBodyIdentifier(CachedService("jpl_sbident", self.settings, min_interval_s=cp.sb_min_interval_s),
+            sbi = SmallBodyIdentifier(self.solar_service or CachedService("jpl_sbident", self.settings, min_interval_s=cp.sb_min_interval_s),
                                       vmag_limit=cp.sb_vmag_limit)
-            for o in sorted({d.obs_id for s in subjects for d in source_ctx[s]["dets"]}):
+            query_images = sorted({d.obs_id for s in subjects for d in source_ctx[s]["dets"]})
+            for index, o in enumerate(query_images, 1):
+                self._event("EPHEMERIS", "context", f"Checking Solar System positions {index}/{len(query_images)} in {o}", o)
                 img = images[o]
                 x0, x1, y0, y1 = img.window
                 cra, cdec = (float(v) for v in img.pixel_to_world((x0 + x1 - 1) / 2.0, (y0 + y1 - 1) / 2.0))
-                half = max(x1 - x0, y1 - y0) * img.meta.pixel_scale_arcsec / 7200.0 + 0.01
+                half = search_radius(cra, cdec, math.hypot(x1-x0,y1-y0) * img.meta.pixel_scale_arcsec/7200.,
+                                     runs[o].accepted,floor2**0.5,cp.sb_assumed_ephemeris_error_arcsec,cp.gate_probability)
                 state = None
                 if img.meta.spacecraft_geocentric_km:
                     state = tuple(img.meta.spacecraft_geocentric_km) + tuple(img.meta.spacecraft_velocity_km_s or ())
@@ -578,10 +582,6 @@ class InvestigationPipeline:
                 if q.status == "COMPLETED":
                     sb_matches += match_detections(runs[o].accepted, q, floor2 ** 0.5, cp.sb_assumed_ephemeris_error_arcsec,
                                                    cp.gate_probability)
-            for s in subjects:
-                dets_s = source_ctx[s]["dets"]
-                ids = {d.det_id for d in dets_s}
-                known[s] = subject_status([d.obs_id for d in dets_s], [m for m in sb_matches if m["det_id"] in ids], sb_queries)
             counts: dict[str, int] = {}
             for q in sb_queries.values():
                 counts[q.status] = counts.get(q.status, 0) + 1
@@ -589,6 +589,7 @@ class InvestigationPipeline:
                 "service": SBIDENT_URL, "n_queries": len(sb_queries), "status_counts": counts, "matches": sb_matches,
                 "queries": [{"obs_id": q.obs_id, "status": q.status, "reason": q.reason, "from_cache": q.from_cache,
                              "n_predicted": len(q.predictions), "api_version": q.api_version, "params": q.params,
+                             "response_sha256": q.response_sha256,
                              "mjd": images[q.obs_id].meta.mjd_avg,
                              "predictions": [{"name": p.name, "ra": p.ra, "dec": p.dec, "vmag": p.vmag} for p in q.predictions]}
                             for q in sb_queries.values()]}
@@ -602,15 +603,15 @@ class InvestigationPipeline:
         def known_for(det_list, stationary_cluster=False):
             mjds = [d.mjd for d in det_list if d.mjd is not None]
             epochs_ = {image_info[d.obs_id]["epoch_index"] for d in det_list if d.obs_id in image_info}
-            if stationary_cluster and len(epochs_) >= 2 and mjds and max(mjds) - min(mjds) >= cfg.temporal.epoch_gap_days:
-                return {"status": "EXCLUDED_BY_MOTION", "reason": f"detected at one position (within the association gate) over "
-                        f"{max(mjds) - min(mjds):.0f} days; any known small body moves far more (even at 1000 AU the parallactic "
-                        "motion is several arcsec per day)"}
             if context_reason:
                 return {"status": "NOT_ASSESSABLE", "reason": context_reason}
             ids = {d.det_id for d in det_list}
-            return confirm_across_subjects(
+            answer = confirm_across_subjects(
                 subject_status([d.obs_id for d in det_list], [m for m in sb_matches if m["det_id"] in ids], sb_queries), sb_matches)
+            if stationary_cluster and len(epochs_)>=2 and mjds and answer["status"]=="NOT_ASSESSABLE":
+                answer["reason"] += (f". Repeated positions over {max(mjds)-min(mjds):.1f} days constrain apparent motion."
+                                     " Positions alone cannot exclude a Solar System object.")
+            return answer
 
         def catalogue_for(sid):
             if context_reason:
@@ -982,7 +983,7 @@ class RunStore:
             "failed_items": result.get("failed_items", []),
             "calibrations": result.get("provenance_calibrations", []),
             "context_queries": {"gaia": {k: (ctx.get("gaia") or {}).get(k) for k in ("service", "status", "from_cache", "n_stars", "g_max")},
-                                "small_bodies": [{k: q.get(k) for k in ("obs_id", "status", "from_cache", "n_predicted")}
+                                "small_bodies": [{k: q.get(k) for k in ("obs_id", "status", "from_cache", "n_predicted", "response_sha256")}
                                                  for q in sb.get("queries", [])]},
             "reproduce": "python3 -m heimdall reproduce <run directory> (add HEIMDALL_OFFLINE=1 to use only cached inputs)",
         }

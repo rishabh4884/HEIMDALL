@@ -47,3 +47,15 @@ The first pass used 384 archived SPHEREx images over five named directions, thre
 | Three other named directions | 0 / 0 | 0 / 0 | All 48 positions excluded for saturation risk |
 
 A separate check on the 0.8105 µm group at 150.1°, +2.2° found no accepted peak at either visit. Of 40 requested artificial sources only five could be placed using the isolation rules and three were recovered. There is no 90% completeness threshold. The three peaks elsewhere in wavelength cannot stand in for detections in this band. None of these searches changes the parent measurement or its single-pixel sensitivity warning.
+
+## Solar System follow-up
+
+Missing ephemerides are a separate question from missing peaks. The blind pipeline checks short-baseline movers, linked tracks and transient candidates. It does not submit every repeated source to JPL. A stationary association alone never rules out a Solar System origin. Check both the number of relevant queries and the number that completed.
+
+The default image search runs offline. `--fill-solar` explicitly permits the command to request missing predictions from [NASA JPL SB Ident](https://ssd-api.jpl.nasa.gov/doc/sb_ident.html) for real images. From an existing search, `POST /api/v1/runs/{run_id}/ephemerides` with an empty object queues a separate run on the same image set. The worker derives the observation times, spacecraft state and sky geometry from the original FITS files. Only the small-body service can go online. It sends observation geometry to JPL and keeps images, target fits and user notes local. Please follow [JPL's single-request policy](https://ssd-api.jpl.nasa.gov/doc/index.php). The worker issues requests sequentially and uses saved replies when available.
+
+The field radius encloses the half-diagonal of the cutout plus a 0.01° margin and each detection's positional tolerance. A circular radius `r` at declination `δ` needs a right-ascension half-width of `asin(sin(r)/cos(δ))`. Widths include the sky centre's wire-format rounding and round outwards. A field reaching a pole, an unusable observer position or a missing time leaves the check incomplete.
+
+Only verified second-pass numerical predictions count. Malformed payloads, changed API versions, duplicate identifiers and count discrepancies cannot establish an empty field. A matching prediction in two detectors at the same time provides one exposure. An ambiguous assignment or a body that explains only part of a track stays unresolved. A negative result applies to the supplied visual magnitude limit (default V = 21) and excludes objects without magnitude parameters from the test. This can miss very red or optically faint bodies.
+
+The saved search records a SHA-256 digest per reply and includes query parameters, completion states, catalogue stars and reply digests in the comparison fingerprint. A fresh online check can change the interpretation while leaving all image measurements intact. The original search remains available.

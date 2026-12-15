@@ -150,6 +150,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "search-images", "claims", "followup", "followup-run", "report"])
     s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. For recheck or search-images, use a saved tinv: version.")
     s.add_argument("--band-id", help="search-images: restrict the blind search to one saved repeated band")
+    s.add_argument("--fill-solar", action="store_true", help="search-images: ask JPL for missing small-body predictions, one request at a time")
     s.add_argument("--validate", action="store_true", help="search-images: include injection recovery and inverted image controls")
     s.add_argument("--ra", type=float)
     s.add_argument("--dec", type=float)
@@ -568,7 +569,7 @@ def _target(engine, args) -> int:
         if args.dry_run:
             _print(plan, True)
             return 0
-        record, _ = blind_replay.execute(engine, plan["request"])
+        record, _ = blind_replay.execute(engine, plan["request"], collect_solar=args.fill_solar)
         comparison = record["replay"]["comparison"]
         _print(record if args.json else {"run_id": record["run_id"], "request": plan["request"],
                "status": record["status"], "comparison": {k: v for k, v in comparison.items() if k not in ("rows", "controls")},

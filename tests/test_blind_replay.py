@@ -224,6 +224,36 @@ class SavedSearch(unittest.TestCase):
         (root / "manifest.json").write_text("bad")
         self.assertEqual(self.engine.store.list()[0]["run_id"], saved["run_id"])
 
+    def test_no_online_check_while_offline_or_with_query_overrides(self):
+        payload = self.request(preview=True)[1]["request"]
+        with patch("socket.create_connection", side_effect=AssertionError("network")):
+            with self.assertRaises(HeimdallError):
+                blind_replay.execute(self.engine, payload, collect_solar=True)
+            run, _ = blind_replay.execute(self.engine, payload)
+            path = f"/api/v1/runs/{run['run_id']}/ephemerides"
+            with self.assertRaises(ApiError):
+                self.api.handle("POST", path, {}, {"url": "https://example.invalid"})
+            with self.assertRaises(HeimdallError):
+                self.api.handle("POST", path, {}, {})
+            self.assertFalse(self.api.svc.jobs.list())
+
+    def test_context_hash_binds_geometry_and_bytes_but_allows_cache_reproduction(self):
+        q = {
+            "obs_id": "a",
+            "status": "COMPLETED",
+            "params": {"fov-ra-hwidth": "0.23"},
+            "response_sha256": "a" * 64,
+        }
+        result = {"context": {"small_bodies": {"queries": [q]}}}
+        expected = blind_replay._context_hash(result)
+        q["from_cache"] = True
+        self.assertEqual(blind_replay._context_hash(result), expected)
+        q["params"]["fov-ra-hwidth"] = "0.2"
+        self.assertNotEqual(blind_replay._context_hash(result), expected)
+        q["params"]["fov-ra-hwidth"] = "0.23"
+        q["response_sha256"] = "b" * 64
+        self.assertNotEqual(blind_replay._context_hash(result), expected)
+
 
 class PositionGateTests(unittest.TestCase):
     def setUp(self):

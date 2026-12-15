@@ -134,7 +134,7 @@ class ContextServiceTests(unittest.TestCase):
     def test_known_object_states(self):
         pred = Prediction(name="(TEST) 1", ra=150.0, dec=2.0, vmag=18.0, error_arcsec=0.5, source_pass="second")
         q = {o: FieldQuery(o, "COMPLETED", "", False, {}, [pred]) for o in ("a", "b")}
-        dets = [make_det("a:1", "a", 150.0, 2.0), make_det("b:1", "b", 150.0 + 0.5 / 3600, 2.0)]
+        dets = [make_det("a:1", "a", 150.0, 2.0), make_det("b:1", "b", 150.0 + 0.5 / 3600, 2.0, mjd=61000.2)]
         matches = [m for o in ("a", "b") for m in match_detections([d for d in dets if d.obs_id == o], q[o], 0.4, 1.0, 0.9973)]
         self.assertEqual(subject_status(["a", "b"], matches, q)["status"], "CONFIRMED_MATCH")
         self.assertEqual(subject_status(["a", "b"], matches[:1], q)["status"], "PROBABLE_MATCH")
