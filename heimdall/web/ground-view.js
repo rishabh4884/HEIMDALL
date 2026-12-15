@@ -1,4 +1,4 @@
-import { details, facts, finite, h, label, number, para, table } from "./records.js";
+import { details, facts, finite, h, number, para, table } from "./records.js";
 import { date, nightPlot, offsetPlot, predictionPlot, scanPlot } from "./ground-plots.js";
 import { mjdToDate } from "./timeline.js";
 
@@ -116,7 +116,9 @@ function periodSummary(data, v) {
       ? "Agreement to review"
       : scored
         ? pos
-          ? "Mixed evidence"
+          ? t.largest_phase_gap > 0.25
+            ? "Coverage limits this fit"
+            : "Mixed evidence"
           : "No predictive gain"
         : "Period test unavailable";
   const reasons = t.cautions?.length ? t.cautions : [t.reason];
@@ -146,6 +148,33 @@ function periodSummary(data, v) {
           )
         : ""
     }`;
+}
+
+function coverage(v) {
+  const a = v.s.transfer?.phase_coverage;
+  if (!a) return "";
+  const top = Math.max(1, ...a.bins.map(b => b.exposures));
+  const body = a.bins
+    .map((b, i) => {
+      const high = (40 * b.exposures) / top,
+        used = (40 * (b.exposures - b.excluded)) / top;
+      const range = `Phase ${b.from_phase}–${b.to_phase} · ${b.exposures} exposures, ${b.excluded} excluded · ${b.used} of ${b.nights} nights in test`;
+      return act(
+        "reason",
+        `<svg aria-hidden="true" viewBox="0 0 18 41" preserveAspectRatio="none">
+      <rect y="${40 - high}" width="18" height="${high - used}"/><rect class="kept" y="${40 - used}" width="18" height="${used}"/></svg>`,
+        `phase-${i}`,
+        `aria-label="${range}" title="${range}" ${b.exposures ? "" : "disabled"}`,
+        "ztf-bin"
+      );
+    })
+    .join("");
+  const focus = `<div class="ztf-coverage"><div><strong>${pct(a.width)} of the cycle outside the fit</strong>
+    ${para(`No tested night between phases ${fmt(a.from_phase)} and ${fmt(a.to_phase)}${a.wraps ? " across phase zero" : ""} (${fmt(a.gap_days, 2)} d). ${a.next_check}`)}
+    ${a.exposures.length ? act("reason", `Inspect gap · ${a.n_excluded} of ${a.exposures.length} exposures excluded`, "gap", "", "text-button") : ""}
+    </div><div><small>At the Gaia period · <b class="ztf-actual">retained</b> / <b class="ztf-expect">excluded</b></small>
+    <div class="ztf-hist">${body}</div><div class="ztf-ends"><span>0</span><span>Phase</span><span>1</span></div></div></div>`;
+  return a.width > 0.25 ? focus : details(`Phase coverage · largest gap ${pct(a.width)}`, focus);
 }
 
 function nightTools(v) {
@@ -269,6 +298,15 @@ function analysis(v) {
 }
 
 export function filtered(v) {
+  const t = v.s.transfer;
+  if (v.filter === "gap" && t?.phase_coverage) return t.phase_coverage.exposures.map(id => v.rows.get(id));
+  if (v.filter.startsWith("phase-") && t?.phase_coverage) {
+    const i = Number(v.filter.slice(6));
+    return v.s.rows.filter(r => {
+      const f = (r.hjd - t.phase_origin_hjd) / t.period_days;
+      return Math.floor((f - Math.floor(f)) * 16) % 16 === i;
+    });
+  }
   return v.s.rows.filter(
     r =>
       v.filter === "all" ||
@@ -288,6 +326,8 @@ export function exposureTable(v) {
     ["all", "All exposures"],
     ["retained", "Retained"],
     ["excluded", "All excluded"],
+    ...(v.s.transfer?.phase_coverage ? [["gap", "Largest gap at Gaia period"]] : []),
+    ...(v.filter.startsWith("phase-") ? [[v.filter, `Gaia phase bin ${Number(v.filter.slice(6)) + 1} / 16`]] : []),
     ...Object.keys(v.s.reasons).map(k => [k, why[k] || k]),
   ];
   return `<div class="ztf-actions"><label>Show <select aria-label="Filter ZTF exposures" data-ztf-filter>${whyOptions.map(([k, l]) => option(k, l, v.filter === k)).join("")}</select></label>
@@ -425,7 +465,7 @@ function notices(s) {
         : d.active === "light curves"
           ? `Reading ${d.n_expected} released measurements in ${d.n_objects} objects…`
           : "Checking the DR24 object list and release counts…";
-    return `<section class="ztf-notice" role="status"><strong>${text}</strong><progress aria-label="Reading ZTF"></progress>${para("You can keep working on the sky. Completed data will be available here.")}</section>`;
+    return `<section class="ztf-notice" role="status"><strong>${text}</strong><progress aria-label="Reading ZTF"></progress>${para(d.long_wait ? "One extended read, up to 7 minutes. You can keep working on the sky." : "You can keep working on the sky. Completed data will be available here.")}</section>`;
   }
   const n = d.archive?.n_expected,
     ready = d.status === "NOT_REQUESTED";
@@ -448,6 +488,7 @@ function notices(s) {
   return `<section class="ztf-notice" role="status"><h2>${h(headline)}</h2>${para(why)}
     ${para(s.offline ? "Offline mode uses the existing archive cache." : "Only missing data will be requested. The field position and public ZTF IDs go to NASA/IPAC IRSA.")}
     ${d.status === "BUSY" ? act("reload", "Check local status") : act("collect", s.offline ? "Check local cache" : ready ? "Collect ZTF measurements" : "Retry missing data", "", "", "primary")}
+    ${!s.offline && d.archive?.stage === "light curves" && ["ARCHIVE_TIMEOUT", "ARCHIVE_UNREACHABLE", "RETRIEVAL_FAILED"].includes(d.archive.error_code) ? act("extend", "Allow one 7-minute read") : ""}
     ${act("surveys", "Open survey history", "", "", "text-button")}</section>`;
 }
 
@@ -479,6 +520,7 @@ export function groundView(s) {
     tools +
     seriesStrip(d, v) +
     periodSummary(d, v) +
+    coverage(v) +
     go +
     `<section class="ztf-reading" data-ztf-reading>${reading(v)}</section>` +
     analysis(v) +

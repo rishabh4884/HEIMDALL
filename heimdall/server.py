@@ -470,6 +470,12 @@ class Api:
     # -- handlers --------------------------------------------------------------------------------------------
     def history(self, method, query, body, *, optical=False, ground=False):
         from .context.survey_match import anchor, position
+        long_wait = False
+        if ground and method == "POST" and isinstance(body, dict) and "long_wait" in body:
+            body = dict(body)
+            long_wait = body.pop("long_wait")
+            if type(long_wait) is not bool:
+                raise ApiError(400, "INPUT_INVALID", "Use a Boolean for long_wait.")
         if method == "POST":
             if not isinstance(body, dict) or query or any(isinstance(v, (bool, dict, list)) for v in body.values()):
                 raise ApiError(400, "INPUT_INVALID", "Use a JSON object with an investigation version or a position.")
@@ -486,6 +492,8 @@ class Api:
                 if radius not in ("3", "12"):
                     raise ValueError("Use a Gaia search radius of 3 or 12 arcmin.")
                 options = {"radius": int(radius), "source_id": query.pop("source_id", [None])[0]}
+                if ground:
+                    options["long_wait"] = long_wait
             if set(query) == {"version"}:
                 a = anchor(self.investigation_snapshot(query["version"][0]))
             elif set(query) == {"ra", "dec"}:

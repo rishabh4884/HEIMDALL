@@ -11,7 +11,7 @@ from .dataservice.inventory import now_iso
 from .dataservice.schemas import digest
 from .optical_history import OpticalHistory
 
-METHOD = "ztf-dr24-1.0"
+METHOD = "ztf-dr24-1.1"
 SCHEMA = "heimdall.ground_history/1.0"
 
 
@@ -53,6 +53,12 @@ def guidance(data):
             return "There is too little usable coverage for the Gaia period test. Inspect the individual nights and the rejected exposures."
         if all(t["relative_gain"] <= 0 for t in scored):
             return "The Gaia period increased prediction error or left it unchanged. Inspect the years with the largest errors and compare the ZTF peaks with the observing cadence."
+        first = scored[0]
+        if first["largest_phase_gap"] > 0.25:
+            return (
+                f"On the most sampled tested series, {first['largest_phase_gap']:.1%} of the cycle is missing from the fit. "
+                + first["phase_coverage"]["next_check"]
+            )
         return "Compare the held-out years at the Gaia period. Inspect the cautions and the separate ZTF peaks before interpreting the overlap."
     return "Inspect the brightest and faintest nights in a single filter. A separate Gaia series can supply an independent test period."
 
@@ -65,7 +71,9 @@ class GroundHistory(CollectionStore):
         super().__init__(settings, transport=transport)
         self.optical = optical or OpticalHistory(settings)
 
-    def get(self, reference, *, radius=3, source_id=None, collect=False, background=False):
+    def get(self, reference, *, radius=3, source_id=None, collect=False, background=False, long_wait=False):
+        if type(long_wait) is not bool or (long_wait and not collect):
+            raise ValueError("Use long_wait only when requesting ZTF measurements.")
         subject = reference
         gaia_ref = proposal = None
         if source_id is not None:
@@ -100,6 +108,8 @@ class GroundHistory(CollectionStore):
             "status": "NOT_REQUESTED",
         }
         base["key"] = digest(base, 32)
+        if long_wait:
+            base["long_wait"] = True
         return self._run(base, collect=collect, background=background)
 
     def _collect(self, base, prior):
@@ -113,7 +123,14 @@ class GroundHistory(CollectionStore):
                 }
 
         try:
-            info, rows = ztf.fetch(self.settings, base["cone"], transport=self.transport, progress=progress)
+            info, rows = ztf.fetch(
+                self.settings,
+                base["cone"],
+                transport=self.transport,
+                progress=progress,
+                long_wait=base.get("long_wait", False),
+            )
+            base = {k: v for k, v in base.items() if k != "long_wait"}
             out = base | {"archive": info, "status": info["status"], "created_at": now_iso()}
             if rows is not None:
                 progress("nightly fits", len(rows), info["n_objects"])

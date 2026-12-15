@@ -195,3 +195,42 @@ test("Map coordinates are measured, the expected marker and the rejected state s
   assert.match(map.points[0].item.label, /excluded/);
   assert.equal(map.points[0].item.ra, 10);
 });
+
+test("The coverage view separates excluded exposures from absent observations and only shades the Gaia fold", () => {
+  const st = example(),
+    v = st.view;
+  v.s.transfer.phase_origin_hjd = 2459000.5;
+  v.s.transfer.largest_phase_gap = 0.55;
+  v.s.transfer.phase_coverage = {
+    width: 0.55,
+    gap_days: 61.16,
+    from_phase: 0.91,
+    to_phase: 0.46,
+    wraps: true,
+    next_check: "Look at the bright limit.",
+    n_excluded: 1,
+    exposures: [v.s.rows[1].expid],
+    bins: [{ from_phase: 0, to_phase: 0.0625, exposures: 1, excluded: 1, used: 0, nights: 0 }],
+  };
+  const content = groundView(st);
+  assert.match(content, /55% of the cycle/);
+  assert.match(content, /1 of 1 exposures excluded/);
+  assert.equal(plots(v).match(/class="ztf-missing"/g).length, 2);
+  v.fold = 0;
+  assert.doesNotMatch(plots(v), /ztf-missing/);
+  v.filter = "gap";
+  assert.deepEqual(filtered(v), [v.s.rows[1]]);
+  v.filter = "phase-0";
+  assert.deepEqual(filtered(v), [v.s.rows[0]]);
+});
+test("Only a failed online download offers the longer IRSA wait", () => {
+  const d = {
+    ...summary,
+    status: "FAILED",
+    archive: { stage: "light curves", n_expected: 150, error_code: "ARCHIVE_TIMEOUT" },
+  };
+  assert.match(groundView({ ...base, data: d }), /7-minute/);
+  assert.doesNotMatch(groundView({ ...base, data: d, offline: true }), /7-minute/);
+  d.archive.error_code = "DATA_MALFORMED";
+  assert.doesNotMatch(groundView({ ...base, data: d }), /7-minute/);
+});

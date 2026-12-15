@@ -207,6 +207,36 @@ class Archive(unittest.TestCase):
 
 
 class IndependentTest(unittest.TestCase):
+    def test_phase_gap_wraps_and_only_failed_rows_explain_the_gap(self):
+        test = {"phase_origin_hjd": 0, "period_days": 100, "blocks": [{"indices": [1, 2]}]}
+        samples = [{"hjd": 0}, {"hjd": 20}, {"hjd": 40}]
+        rows = [
+            {
+                "hjd": h,
+                "mjd": h,
+                "expid": str(h),
+                "reasons": (["BRIGHT_LIMIT", "BAD_EPOCH"] if h > 40 else []),
+            }
+            for h in (0, 20, 40, 75, 80)
+        ]
+        out = timing.phase_coverage(rows, samples, test)
+        self.assertTrue(out["wraps"])
+        self.assertAlmostEqual(out["width"], 0.8)
+        self.assertAlmostEqual(out["to_phase"], 0.2)
+        self.assertEqual(out["exposures"], ["0", "75", "80"])
+        self.assertEqual(out["n_short_year_nights"], 1)
+        self.assertEqual(out["n_excluded"], 2)
+        self.assertEqual(sum(b["used"] for b in out["bins"]), 2)
+        self.assertEqual(sum(b["exposures"] for b in out["bins"]), 5)
+        self.assertIn("sparsely", out["next_check"])
+        test["blocks"][0]["indices"] = [0, 1, 2]
+        out = timing.phase_coverage(rows, samples, test)
+        self.assertEqual(out["exposures"], ["75", "80"])
+        self.assertEqual(out["reasons"], {"BRIGHT_LIMIT": 2, "BAD_EPOCH": 2})
+        self.assertIn("13 mag", out["next_check"])
+        self.assertIn("no catalogue", timing.phase_coverage(rows[:3], samples, test)["next_check"])
+        self.assertIsNone(timing.phase_coverage(rows, samples, None))
+
     def setUp(self):
         self.proposal = {"period_days": 133.75, "status": "REVIEW", "source_id": ID, "band": "RP"}
 
@@ -349,6 +379,27 @@ class GroundAPI(unittest.TestCase):
             service.get(POINT, source_id="998877")
         fixed = service.get(POINT, collect=True)
         self.assertNotEqual(fixed["key"], result["key"])
+
+    def test_wait_budget_applies_to_measurements_only_and_does_not_change_identity(self):
+        budgets = []
+
+        def transport(method, url, data, headers, timeout):
+            budgets.append(timeout)
+            return self.transport(method, url)
+
+        service = GroundHistory(replace(self.cfg, request_timeout_s=12.0), transport=transport)
+        key = service.get(POINT)["key"]
+        with self.assertRaises(ValueError):
+            service.get(POINT, long_wait=True)
+        answer = service.get(POINT, collect=True, long_wait=True)
+        self.assertEqual(answer["key"], key)
+        self.assertNotIn("long_wait", answer)
+        self.assertEqual(budgets, [12.0, ztf.LONG_WAIT])
+        self.assertEqual(service.get(POINT)["status"], "COMPLETED")
+        api = Api(Engine(settings=self.cfg))
+        for v in ("true", 12, {}, None):
+            with self.assertRaises(ApiError):
+                api.handle("POST", "/api/v1/ground-history", {}, {"ra": 120, "dec": -3, "long_wait": v})
 
     def test_api_contract_and_non_scientific_failures(self):
         api = Api(Engine(settings=self.cfg))

@@ -65,7 +65,14 @@ export function nightPlot(s, selected, period = null, errors = true) {
     : Array.from({ length: Math.floor((last.hjd - first.hjd) / 365.25) }, (_, i) =>
         axis(x(first.hjd + (i + 1) * 365.25), 9, x(first.hjd + (i + 1) * 365.25), 154, "year")
       ).join("");
+  const gap = period === s.transfer?.period_days ? s.transfer?.phase_coverage : null;
+  const shade = (a, b) =>
+    `<rect class="ztf-missing" x="${px(x(a))}" y="9" width="${px(x(b) - x(a))}" height="145"/>`;
+  const gapMarkup = gap
+    ? shade(gap.from_phase, Math.min(1, gap.from_phase + gap.width)) + (gap.wraps ? shade(0, gap.to_phase) : "")
+    : "";
   const plot =
+    gapMarkup +
     marks +
     yearly +
     (bars ? `<path class="uncertainty" d="${bars}"/>` : "") +

@@ -18,7 +18,7 @@ python3 -m heimdall optical-history --target NASA-05 --radius 3 --source-id 1648
 python3 -m heimdall ground-history --target NASA-05 --radius 3 --source-id 1648328016354496384 --json
 ```
 
-The example requires a saved R Dra investigation. Bright objects can saturate. The user can always inspect why measurements were excluded. For a busy archive, setting `HEIMDALL_REQUEST_TIMEOUT_S=180` gives each request up to 180 seconds. `HEIMDALL_OFFLINE=1` uses saved records and locally verified tables only.
+The example requires a saved R Dra investigation. Bright objects can saturate. The user can always inspect why measurements were excluded. For a busy archive, `--long-wait` allows one light curve read with a 420-second socket timeout. This option is also available after an interrupted download in the workbench or via `"long_wait": true` in the POST body. It leaves other surveys and the result identity unchanged. `HEIMDALL_OFFLINE=1` uses saved records and locally verified tables only.
 
 The API uses `/api/v1/ground-history`. GET reads local state. POST starts a bounded background collection. Supply either `version` or `ra` and `dec`. Optional `source_id` is the **string** ID of a locally saved Gaia series in that field. The optional `radius` of 3 or 12 arcmin identifies the Gaia field. It does not set the ZTF match radius. Poll with the same GET parameters. Each completed JSON record includes the original selection, query URLs, archive checksums, source and Gaia record hashes where available, raw measurement columns, exclusions, nights and diagnostics.
 
@@ -41,6 +41,10 @@ Report 1 − (sum of held-out mean squared errors / sum of trend-only mean squar
 Flag for review only with a Gaia review peak, clear positional screens, positive overall improvement and at least 75% of years improved. Require a largest phase gap of at most 0.25 cycles, no annual harmonic within one inverse span, no single year above 60% of residual energy, residual RMS over 1.5 times the median nightly uncertainty scale and an adjusted tail of at most 0.05. Other outcomes retain the individual reasons, alternative peaks and measurements. A wrong association, changing light-curve shape, extinction, instrumental drift or seasonal depth variation can still fool this test.
 
 ## Checks
+
+For each tested Gaia period, method 1.1 uses the largest circular interval without a **night included in the prediction test**. Each original exposure is located separately by HJD, strictly between the endpoints with a tolerance of 10⁻¹⁰ cycles. The overlay follows this test only at the original fold. The histogram shows exposure counts by phase in 16 equal bins. Reasons may overlap. A night outside a sufficiently sampled year can still have valid photometry. A contributing exposure can straddle a boundary set by its night's median. The inventory only includes released catalogue detections. It cannot reconstruct the observing schedule or establish why an unpublished measurement is absent.
+
+On R Dra, Gaia DR3 1648328016354496384, the 245.618-day RP proposal improved residual prediction by 81.3% in aggregate over four eligible intervals (77 of 104 usable nights). But a single gap spans 72.2% of the cycle. Of 828 released ZTF g measurements, 170 passed the local screening. All 353 exposures in that gap failed one or more cuts, including 352 brighter than 13 mag. This is a large selection effect. The model does not validate the cycle or infer the missing brightness. Check a data set with a suitable bright limit before interpreting the agreement.
 
 `PYTHONPATH=. python3 scripts/validate_ztf.py --trials 250 --draws 9999 --seed 24319` generates ten irregularly sampled scenarios with seven years, four tested series for the correction, 0.04 mag noise and a 0.34 mag sinusoidal semi-amplitude where applicable. These simulations test the statistical calculation after nightly grouping. They do not simulate source selection or real survey systematics.
 

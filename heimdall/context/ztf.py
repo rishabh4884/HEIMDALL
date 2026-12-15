@@ -30,6 +30,7 @@ COLLECTION = "ztf_dr24"
 MAX_BYTES = 8 * 1024**2
 MAX_ROWS = 24000
 MAX_OBJECTS = 64
+LONG_WAIT = 420
 MAX_ARCSEC = 55
 MJD_RANGE = (58000, 61000)
 RADIUS = 1.0
@@ -275,12 +276,12 @@ def _table(client, url, parse_table):
     return meta | {"sha256": item.sha256, "bytes": item.size, "fetched_at": item.fetched_at}, parsed
 
 
-def fetch(settings, region, *, transport=None, progress=None):
+def fetch(settings, region, *, transport=None, progress=None, long_wait=False):
     client = CachedService(
         "ztf-dr24",
         replace(
             settings,
-            max_retries=min(1, settings.max_retries),
+            max_retries=0 if long_wait else min(1, settings.max_retries),
             request_timeout_s=min(180.0, settings.request_timeout_s),
         ),
         transport=transport or partial(urllib_transport, max_bytes=MAX_BYTES),
@@ -306,6 +307,10 @@ def fetch(settings, region, *, transport=None, progress=None):
         url = ids_url(objects)
         if not client.cache.get(url) and client.cache.get(query_url(region)):
             url = query_url(region)
+        if long_wait:
+            # One long read for the slow light curve endpoint. The metadata
+            # query and all other surveys keep their normal time budget.
+            client.http.timeout_s = LONG_WAIT
         meta, rows = _table(client, url, lambda raw: verified_rows(raw, region, objects))
         return meta | available | {"stage": "light curves", "inventory": inventory}, rows
 

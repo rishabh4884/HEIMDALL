@@ -7,7 +7,7 @@ ground-based measurements. The exploratory ZTF peaks never enter this test.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from statistics import median
 
 import numpy as np
@@ -107,6 +107,89 @@ def _blocks(t, y, days):
         x, z = design[:, :2], design[:, 2]
         groups.append((int(k), ix, x, z))
     return groups
+
+
+def phase_coverage(rows, samples, test):
+    """Explain holes in the tested phases, including exclusions and short seasons.
+
+    A night is assigned to its median HJD. An individual exposure keeps its
+    own phase and can be just inside a gap even at a retained boundary night.
+    Never use a discarded magnitude as a replacement measurement.
+    """
+    if not test or not test.get("blocks"):
+        return None
+    t0, p = test["phase_origin_hjd"], test["period_days"]
+    used = {i for b in test["blocks"] for i in b["indices"]}
+
+    def phase(row):
+        return ((row["hjd"] - t0) / p) % 1
+
+    x = np.sort([phase(samples[i]) for i in used])
+    gaps = np.diff(np.r_[x, x[0] + 1])
+    largest = int(np.argmax(gaps))
+    start, width = float(x[largest]), float(gaps[largest])
+    bins = [
+        {
+            "from_phase": i / 16,
+            "to_phase": (i + 1) / 16,
+            "exposures": 0,
+            "excluded": 0,
+            "nights": 0,
+            "used": 0,
+        }
+        for i in range(16)
+    ]
+    for i, n in enumerate(samples):
+        slot = bins[int(phase(n) * 16) % 16]
+        slot["nights"] += 1
+        slot["used"] += int(i in used)
+    ids = []
+    nights_in_gap = set()
+    counts = Counter()
+    excluded = 0
+    for r in rows:
+        v = phase(r)
+        slot = bins[int(v * 16) % 16]
+        slot["exposures"] += 1
+        slot["excluded"] += int(bool(r["reasons"]))
+        delta = (v - start) % 1
+        if 1e-10 < delta < width - 1e-10:
+            ids.append(r["expid"])
+            nights_in_gap.add(math.floor(r["mjd"] - 0.8))
+            if r["reasons"]:
+                excluded += 1
+                counts.update(r["reasons"])
+    in_short_years = sum(
+        i not in used and 1e-10 < (phase(n) - start) % 1 < width - 1e-10 for i, n in enumerate(samples)
+    )
+    if not ids:
+        reason = "There are no catalogue exposures in this interval. Check another survey or a later release."
+    elif in_short_years:
+        reason = f"{in_short_years} retained nights fall in years too sparsely sampled for this fit. Inspect the individual nights."
+    elif counts["BRIGHT_LIMIT"] > len(ids) / 2:
+        reason = f"{counts['BRIGHT_LIMIT']} of {len(ids)} exposures are brighter than the 13 mag cutoff. Compare with photometry that can handle brighter sources."
+    elif counts["NEAR_LIMIT"] > len(ids) / 2:
+        reason = f"{counts['NEAR_LIMIT']} of {len(ids)} exposures lack clearance above the depth limit. Check a deeper survey."
+    elif counts["COMPETING_DETECTIONS"] or counts["POSITION"] > len(ids) / 2:
+        reason = "Inspect the sky offsets and competing detections before assigning the gap to the star."
+    elif len(ids) == excluded:
+        reason = "No measurement inside this gap passed all cuts. Compare the flags and image quality."
+    else:
+        reason = "Individual exposure times can straddle the nightly median. Check the original timestamps."
+    return {
+        "bins": bins,
+        "from_phase": start,
+        "to_phase": (start + width) % 1,
+        "width": width,
+        "wraps": bool(start + width > 1),
+        "gap_days": width * p,
+        "exposures": ids,
+        "n_archive_nights": len(nights_in_gap),
+        "n_excluded": excluded,
+        "n_short_year_nights": in_short_years,
+        "reasons": dict(counts),
+        "next_check": reason,
+    }
 
 
 def _score(gram, cross, total):
@@ -250,6 +333,8 @@ def analyse(groups, proposal):
         y = np.array([n["mag"] for n in ns])
         # Freeze the external check before even computing ZTF-only alternatives.
         test = transfer(ns, proposal, len(groups), g["status"])
+        if test and test.get("blocks"):
+            test["phase_coverage"] = phase_coverage(g["rows"], ns, test)
         g.update(
             nights=ns,
             n_nights=len(ns),

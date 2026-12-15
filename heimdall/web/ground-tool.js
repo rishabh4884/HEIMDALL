@@ -176,7 +176,7 @@ export function groundTool({ client, sky, panelWidth, download, openSurveys, pau
   function starChanged(id) {
     if (root && info.query?.source_id && id !== info.query.source_id) follow(subject, gen);
   }
-  async function read(collect = false) {
+  async function read(collect = false, extended = false) {
     if (!root || waiting || !info.query) return;
     const token = ++stamp,
       q = info.query;
@@ -189,7 +189,7 @@ export function groundTool({ client, sky, panelWidth, download, openSurveys, pau
     }
     try {
       const d = collect
-        ? await client.post("/ground-history", q)
+        ? await client.post("/ground-history", extended ? { ...q, long_wait: true } : q)
         : await client.get("/ground-history", { params: q, fresh: true });
       if (token !== stamp) return;
       const before = info.data;
@@ -312,6 +312,8 @@ export function groundTool({ client, sky, panelWidth, download, openSurveys, pau
         return follow(subject, gen);
       case "collect":
         return read(true);
+      case "extend":
+        return read(true, true);
       case "reload":
         return read();
       case "locate":

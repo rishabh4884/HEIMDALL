@@ -149,6 +149,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--source-id", help="exact Gaia DR3 identifier in the returned field")
     s.add_argument("--json", action="store_true", help="include catalogue provenance, flags, visits, power spectrum and screening tests")
     s = sub.add_parser("ground-history", help="inspect ZTF DR24 and check a previously saved Gaia period")
+    s.add_argument("--long-wait", action="store_true", help="allow one slow ZTF light curve read up to 420 seconds")
     s.add_argument("--target", help="saved target ID, or use --ra and --dec for a fixed position")
     s.add_argument("--version", help="exact saved tinv: version")
     s.add_argument("--ra", type=float)
@@ -395,7 +396,8 @@ def _run(args) -> int:
         if args.command == "ground-history":
             from .ground_history import GroundHistory
             try:
-                result = GroundHistory(engine.settings).get(a, radius=args.radius, source_id=args.source_id, collect=True)
+                result = GroundHistory(engine.settings).get(a, radius=args.radius, source_id=args.source_id, collect=True,
+                                                          long_wait=args.long_wait)
             except ValueError as exc:
                 raise HeimdallError.of(ErrorCode.INPUT_INVALID, str(exc)) from None
             if args.json:

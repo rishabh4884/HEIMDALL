@@ -1308,6 +1308,15 @@ body.ztf-window { overflow:auto; background:#0d1019; }
 .ztf-chart .ztf-dot { fill:var(--blue); fill-opacity:.8; stroke:none; cursor:crosshair; }
 .ztf-chart .discard { fill:#141c2a; stroke:#998abb; }
 .ztf-chart .ztf-halo { fill:none; stroke:#d394ff; stroke-width:2px; filter:drop-shadow(0 1px 2px #161320); }
+.ztf-chart .ztf-missing { fill:#392d54; fill-opacity:.48; stroke:none; }
+.ztf-coverage { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:11px 22px; margin:10px 0; align-items:center; }
+.ztf-coverage .compact { margin:3px 0; }
+.ztf-hist { display:grid; grid-template-columns:repeat(16,minmax(0,1fr)); gap:2px; margin-top:6px; }
+.ztf-bin { padding:0; min-width:0; display:block; background:#1b1e30; }
+.ztf-bin:hover { background:#303758; }
+.ztf-bin svg { width:100%; height:42px; fill:var(--violet); stroke:none; display:block; }
+.ztf-bin .kept { fill:var(--blue); }
+.ztf-ends { display:flex; justify-content:space-between; font:11px var(--mono); color:var(--fine); }
 .ztf-chart .ztf-dot:hover,.ztf-chart .ztf-dot:focus-visible,.ztf-chart .ztf-dot[aria-pressed=true] {
   fill:#ecebff; fill-opacity:1; stroke:#bb82ff; stroke-width:2; r:5px; }
 .ztf-chart .ztf-dot:focus-visible { outline:0; stroke-width:3; }
@@ -1343,7 +1352,7 @@ body.ztf-window { overflow:auto; background:#0d1019; }
 .ztf [data-ztf-rows] td:nth-child(7) { min-width:140px; white-space:normal; }
 .ztf .text-button { min-height:29px; }
 @container (max-width:730px) {
-  .ztf-pair,.ztf-check { grid-template-columns:minmax(0,1fr); }
+  .ztf-pair,.ztf-check,.ztf-coverage { grid-template-columns:minmax(0,1fr); }
   .ztf-verdict > div:nth-child(2) { text-align:left; }
   .ztf-head { padding-top:10px; }
   .ztf-instrument { justify-content:flex-start; }
