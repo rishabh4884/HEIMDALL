@@ -46,6 +46,28 @@ def fixture(j):
 
 
 class RecoveryModelTests(unittest.TestCase):
+    def test_independent_result_and_review_criteria(self):
+        root = Path(__file__).resolve().parents[1] / "docs/recovery"
+        sample = audit.read(root / "training.json")
+        held = audit.read(root / "heldout.json")
+        report = audit.audit(sample, held)
+        self.assertEqual(report["split"], "unseen")
+        self.assertTrue(report["review_decision"]["allowed"])
+        self.assertEqual(report["review_decision"]["authority"], "review_only")
+        evaluation = report["evaluation"]
+        score = evaluation["all"]
+        self.assertEqual([score[k] for k in ("directions", "images", "placements")], [12, 132, 2525])
+        self.assertAlmostEqual(score["combined"]["mae"], 0.103819014, places=6)
+        self.assertEqual(score["paired"]["constant"]["wins"], 12)
+        self.assertEqual(evaluation["in_range"]["images"], 130)
+        for fail in (
+            {"all": score | {"directions": 7}},
+            {"all": score | {"noise": {"mae": 0.01}}},
+            {"all": score | {"paired": {"constant": {"interval": [-0.4, 0.0]}}}},
+            {"in_range": {"directions": 0}},
+        ):
+            self.assertFalse(audit.review_decision(evaluation | fail)["allowed"])
+
     def test_input_units_identity_and_scope(self):
         # 100 independent footprints, each covering 4 pixels.
         record = {

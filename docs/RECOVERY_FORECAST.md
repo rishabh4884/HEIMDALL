@@ -33,13 +33,30 @@ Reserve 12 new directions. Draw Galactic longitude uniformly using `numpy.random
 
 Before inspecting the new recovery results, the criterion for showing a **review-only** preview is lower field-balanced absolute error than each of the three references across the fresh directions, a paired 95% bootstrap interval below zero against the constant, at least eight evaluable directions, and an improvement over the constant within the training feature ranges. Publish the full comparison and the in-range subset even if the model fails. A pass cannot confer any detection authority. Predicted values outside training support must be withheld. The direct experiment remains available without a forecast.
 
+## Evaluation on the reserved sky directions
+
+The release decision and code were fixed in [ad86d1a](https://github.com/rishabh4884/HEIMDALL/commit/ad86d1a) before inspecting these outcomes. [Derived records for all 12 directions](recovery/heldout.json) have digest `sha256:7bcabec049981e3a534ae5ce421c6bf575f701012b97ea1be33ceffcb6f0162e`. All 144 requested exposures were eventually acquired. The eighth direction initially had 11 of 12 and was retried at its original position. No direction was substituted. Each archived benchmark run contains all its pinned image inputs and the required detection products. The original runs used offline catalogue context, so their overall status is partial. The benchmark tests the image filter only. Subsequent Gaia and small-body lookups are independent of the frozen test.
+
+The model had 132 evaluable images, each with at least eight eligible control sites, totalling 2,525 placements. Seven images had a saturation warning, one lacked support at the centre, two did not supply the required inputs and two used a different method. Two of the 132 evaluable images were outside the training feature ranges. The in-range calculation uses 130 images, 2,497 placements and all 12 directions.
+
+| Method | Mean absolute error | RMS error | Signed bias | Mean absolute error in range |
+| --- | ---: | ---: | ---: | ---: |
+| Constant | 19.11 | 24.53 | +1.58 | 19.59 |
+| Noise term | 12.60 | 16.45 | +2.89 | 12.27 |
+| Density term | 12.99 | 17.06 | +3.51 | 13.14 |
+| Combined | **10.38** | **13.72** | **+3.91** | **10.24** |
+
+All values are percentage points. The combined estimate beat the constant on all 12 fields, noise alone on 9 and density alone on 11. The paired 95% intervals for the mean absolute error differences are [−13.18, −4.68], [−4.15, −0.34] and [−5.07, −0.41] percentage points, respectively. The in-range difference against the constant is −9.35 points [−14.53, −4.79]. The specified review criteria passed. Positive bias means the forecast tended to overestimate recovery. For detector 2 the average overestimate was 9.37 points (23 images), compared with an underestimate of 2.41 points for detector 5 (23 images). These small subgroup samples do not establish detector-specific corrections.
+
+A typical error is not a per-image confidence interval. These twelve directions cover a limited instrument and processing population. The 7× noise levels are different physical fluxes in different exposures. A high expected recovery at that relative brightness does not imply greater sensitivity at the same flux. The actual signal test remains the way to measure the response. A forecast has no effect on the flux, detection thresholds, association, evidence grade or ranking of scientific hypotheses.
+
 ## Reproduction
 
 From a repository checkout, these commands need no connection.
 
 ```sh
 PYTHONPATH=. python3 scripts/validate_recovery_model.py audit docs/recovery/training.json
-PYTHONPATH=. python3 scripts/validate_recovery_model.py audit docs/recovery/training.json heldout.json
+PYTHONPATH=. python3 scripts/validate_recovery_model.py audit docs/recovery/training.json docs/recovery/heldout.json
 ```
 
 To regenerate a sample from original cached files, pass the listed full run identifiers to `PYTHONPATH=. python3 scripts/validate_recovery_model.py collect RUN_ID ...` and save stdout as JSON. Each run must still have its matching parent version, original cutouts and calibration files. The repository carries derived experiment records only. The original products are available through [NASA/IPAC IRSA](https://irsa.ipac.caltech.edu/Missions/spherex.html).

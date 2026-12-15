@@ -57,6 +57,8 @@ Inspect [native pixel fits](docs/IMAGE_CHECKS.md), [matched visits](docs/REPEATE
 
 For crowded images, [test how an added source would appear](docs/CONTRAST_RESPONSE.md) at the target and nearby sky positions. Compare matched filters on the same pixels without modifying the saved search.
 
+The [recovery forecast evaluation](docs/RECOVERY_FORECAST.md) includes 12 fresh sky directions, simpler baselines and both in-range and full-sample errors. It measures a prediction about simulated sources in the images. Real source detections are evaluated separately.
+
 ## Other survey observations
 
 Open **Measurements → Wavelength by visit** to see which wavelengths overlap in time. In **Flux over time** choose a single passband to see its repeated visits and [matched-star check](docs/NASA_TARGETS.md#how-the-field-check-works). Open triangles show upper limits and hollow circles show excluded readings. Move over a plot or focus a point and press the arrow keys to read exact values. Select the readout to open its observation. The linked measurements window shares the selected band and observation.

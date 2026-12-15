@@ -48,6 +48,10 @@ An offline replay used 384 unique SPHEREx exposures in 16 directions. Saturation
 
 The first two counts use all supported detector cells of the real cutouts, once in each sign. Each flux column counts recovered simulated peaks out of 6,313. The denominators and processing differ from the pipeline's end-to-end inverted-image trials. Requiring both scores reduced negative peaks by 1.93 per image and reduced recovery by 10.53 percentage points at 7×. Resampling 13 whole fields 10,000 times with seed 184103 gave percentile ranges of −3.62 to −0.56 per image and −16.28 to −6.33 percentage points. These exploratory ranges describe the sampled fields. They do not establish population coverage.
 
+### Independent repetition
+
+On the [12 reserved directions](RECOVERY_FORECAST.md), the direct experiments covered 134 of 144 images with 2,569 shared placements. All 70 images without an isolated placement had usable nearby controls. The field filter recovered 1,838 placements at seven times the local target noise. Requiring the additional local-plane response recovered 1,411. The paired cut removed 58 of 989 negative peaks and cost 16.62 percentage points of recovery at this brightness. The field-resampled 95% interval for the recovery change ran from −20.78 to −12.75 points. These are negative-image diagnostics, not measured contamination rates. The original detection policy stays unchanged. The forecast benchmark imposes additional feature and support checks, which explains its smaller denominator.
+
 ### Boundaries
 
 A missing response can indicate masking, a bright neighbour, background uncertainty, pixel phase or insufficient flux. Inspect the position in an independent exposure and inspect the exact passband before comparing epochs. A score is neither a calibrated detection probability nor a limiting magnitude. Peaks, levels and neighbouring positions share sky structure. Inverted maxima include artefacts from fitting the sky around bright neighbours. The experiment models no extra shot noise, detector nonlinearity, new saturation, PSF mismatch or feedback into the background model. The response alone cannot promote, veto or identify a candidate.

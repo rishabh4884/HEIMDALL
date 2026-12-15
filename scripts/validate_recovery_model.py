@@ -241,6 +241,24 @@ def summarize(results, bootstrap=True):
     return out
 
 
+def review_decision(evaluation):
+    """Apply the criteria recorded before scoring the independent fields."""
+    score = evaluation["all"]
+    supported = evaluation["in_range"]
+    valid = score["directions"] >= 8
+    thresholds = {
+        "at_least_eight_directions": valid,
+        "better_than_all_references": bool(
+            valid and all(score[PRIMARY]["mae"] < score[k]["mae"] for k in ARMS if k != PRIMARY)
+        ),
+        "interval_below_constant": bool(valid and score["paired"]["constant"]["interval"][1] < 0),
+        "in_range_gain": bool(
+            supported["directions"] and supported[PRIMARY]["mae"] < supported["constant"]["mae"]
+        ),
+    }
+    return {"checks": thresholds, "allowed": all(thresholds.values()), "authority": "review_only"}
+
+
 def audit(sample, other=None):
     fields = sample["fields"]
     rows = training_rows(fields)
@@ -255,6 +273,7 @@ def audit(sample, other=None):
         "training_hash": sample["sample_hash"],
         "test_hash": other["sample_hash"] if other else None,
         "split": "unseen" if other else "leave_one_direction_out",
+        "review_decision": review_decision(evaluation) if other else None,
         "seed": SEED,
         "draws": DRAWS,
         "fit": fit,
