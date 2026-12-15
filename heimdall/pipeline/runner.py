@@ -1007,6 +1007,8 @@ class RunStore:
                "status": data.get("status"), "n_candidates": len(data.get("candidates", []))}
         if data.get("replay"):
             row["replay"] = data["replay"]["request"]
+            row["peak_counts"] = {k: data["replay"]["comparison"][k] for k in
+                                  ("n_requested", "n_searchable", "n_nearby", "n_hit_epochs", "n_epochs")}
         return row
 
     def list(self) -> list[dict]:

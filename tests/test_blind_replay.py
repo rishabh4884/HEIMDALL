@@ -17,6 +17,7 @@ from heimdall.data_access.cache import sha256_file
 from heimdall.data_access.local_fits import read_header_summary
 from heimdall.dataservice.schemas import JobState
 from heimdall.engine.sky_controls import sky_control_positions
+from heimdall.pipeline.results import canonical_hash
 from heimdall.server import Api, ApiError
 from heimdall.targets import blind_replay
 from heimdall.targets.blind_compare import compare_search
@@ -236,6 +237,61 @@ class SavedSearch(unittest.TestCase):
             with self.assertRaises(HeimdallError):
                 self.api.handle("POST", path, {}, {})
             self.assertFalse(self.api.svc.jobs.list())
+
+    def test_peak_map_checks_the_exact_image_and_supporting_experiments(self):
+        first, _ = blind_replay.execute(self.engine, self.request(preview=True)[1]["request"], save=False)
+        det = first["detections"][0]
+        row = next(r for r in self.doc["measurements"] if r["obs_id"] == det["obs_id"])
+        row["expected"] = prediction(det["ra"], det["dec"])
+        self.write()
+        payload = self.request(preview=True, run_validation=True)[1]["request"]
+        result, folder = blind_replay.execute(self.engine, payload)
+        path = f"/api/v1/runs/{result['run_id']}/peak-map"
+        with patch("socket.create_connection", side_effect=AssertionError("network")):
+            code, view = self.api.handle("GET", path, {}, None)
+        self.assertEqual((code, view["schema"], view["request"]), (200, "heimdall.peak_map/1", payload))
+        self.assertEqual(view.pop("map_hash"), canonical_hash(view))
+        self.assertEqual(view["support_hash"], result["replay"]["support_hash"])
+        self.assertEqual(len(view["validation"]["runs"]), 2)
+        self.assertNotIn("detections", view)
+        current = next(r for r in view["comparison"]["rows"] if r["obs_id"] == det["obs_id"])
+        self.assertEqual(current["sha256"], row["product_checksum"])
+        self.assertEqual(len(current["controls"]), 24)
+        point = current["accepted"][0]
+        self.assertEqual(point["det_id"], det["det_id"])
+        self.assertAlmostEqual(point["east_arcsec"], 0, places=6)
+        self.assertAlmostEqual(point["north_arcsec"], 0, places=6)
+        self.assertEqual(
+            view["comparison"]["n_nearby"], self.engine.store.list()[0]["peak_counts"]["n_nearby"]
+        )
+        original = json.dumps(result)
+        for change in ("validation", "rejected", "checksum", "origin", "support"):
+            data = json.loads(original)
+            if change == "validation":
+                exp = next(r for r in data["validation"]["runs"] if r["procedure"] == "injection_recovery")
+                exp["metrics"]["n_injected"] += 10
+            elif change == "rejected":
+                data["rejected_detections"].append({"det_id": "bogus"})
+            elif change == "checksum":
+                data["observations"][0]["product_checksum"] = "f" * 64
+            elif change == "origin":
+                data["data_origin"] = "REAL"
+            else:
+                del data["replay"]["support_hash"]
+            (folder / "investigation.json").write_text(json.dumps(data))
+            with self.subTest(change=change), self.assertRaises(HeimdallError):
+                self.api.handle("GET", path, {}, None)
+
+    def test_legacy_map_and_reproduction_preserve_the_original_method(self):
+        request = self.request(preview=True)[1]["request"]
+        legacy = request | {"method": blind_replay.LEGACY_METHOD}
+        run, _ = blind_replay.execute(self.engine, legacy)
+        path = f"/api/v1/runs/{run['run_id']}/peak-map"
+        self.assertIsNone(self.api.handle("GET", path, {}, None)[1]["support_hash"])
+        self.assertTrue(self.engine.reproduce(run["run_id"])["identical"])
+        self.assertIsNone(self.request(preview=True)[1]["prior"])
+        with self.assertRaises(HeimdallError):
+            blind_replay.execute(self.engine, request | {"method": "unknown"})
 
     def test_context_hash_binds_geometry_and_bytes_but_allows_cache_reproduction(self):
         q = {

@@ -33,6 +33,7 @@ Endpoints (prefix ``/api/v1``):
   POST /runs                           explicit blind field run {"ra","dec","radius"<=0.5,"detectors","max_observations"<=32,"cutout_size_deg"}
                                        -> 200 stored identical run, or 202 durable FIELD_INVESTIGATION job
   GET  /runs/{run_id}                  a saved blind-pipeline run (heimdall investigation.json)
+  GET  /runs/{run_id}/peak-map         projected peak positions and coverage for one saved-image search
   POST /runs/{run_id}/ephemerides      {}    fill missing JPL checks on a new search of the same local images
   GET  /jobs[?state=&kind=&limit=]     job list
   GET  /jobs/{job_id}                  job status (target jobs: the investigation status or completed result)
@@ -409,13 +410,17 @@ class Api:
         if route == ("GET", "runs") and len(p) == 1:
             runs = sorted(self.engine.store.list(), key=lambda r: r.get("created_at") or "", reverse=True)
             return 200, {"runs": [{k: v for k, v in row.items() if k != "path"} for row in runs[:200]]}
-        if route == ("GET", "runs") and (len(p) == 2 or len(p) == 3 and p[2] == "skymap"):
+        if route == ("GET", "runs") and (len(p) == 2 or len(p) == 3 and p[2] in ("skymap", "peak-map")):
             if not RE_RUN.match(p[1]):
                 raise ApiError(400, "INPUT_INVALID", "run id must look like R<yyyymmdd>T<hhmmss>-<8 hex>")
             try:
                 result = self.engine.load(p[1])
             except Exception:  # noqa: BLE001 - unknown or unreadable run directory
                 raise ApiError(404, "NOT_FOUND", f"no saved run {p[1]}") from None
+            if len(p) == 3 and p[2] == "peak-map":
+                from .targets.peak_map import peak_map
+
+                return 200, peak_map(result)
             if len(p) == 3:
                 from .skymap.layers import build_skymap
                 return 200, build_skymap(result)

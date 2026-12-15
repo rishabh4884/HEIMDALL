@@ -20,6 +20,12 @@ python3 -m heimdall target search-images tinv:COORD-150.10000+2.20000:ae6f8759 -
 
 The workbench uses `POST /api/v1/investigations/{version}/blind-search`. Set `preview` to true for verification only. Optional inputs are `band_id` and `run_validation`. Send the returned `request.source_hash` as `source_hash` on submission to reject changed selections. The server returns a saved run or a durable job. Poll `GET /api/v1/jobs/{job_id}` for progress and use `GET /api/v1/runs/{run_id}` for the complete record. The job works offline with a running worker. Inputs cannot name a file, set the threshold or override the track.
 
+### Compact review data
+
+`GET /api/v1/runs/{run_id}/peak-map` verifies the saved search and returns the predicted positions, gate sizes, accepted and rejected peaks, shared offset paths, image checksums, checks of Solar System objects, and any injection and inversion measurements. Each displacement is east and north on the local tangent plane in arcseconds. The map keeps the nearest peak per offset and every peak inside the target gate. Use the full run for other positions. Opening a saved map needs no retrieval or detector job.
+
+`pinned_blind_search/2` includes an additional digest of the image detection records, rejected fits, origin, Solar System matches and relevant control measurements. It excludes changing validation registry dates. Replaying a v1 search preserves its earlier fingerprint. Its rejection and recovery details lack the additional integrity check. A new search uses v2. The map's own hash covers the returned projection before adding `map_hash`. These local consistency checks cannot authenticate a file from an untrusted publisher.
+
 ## Reading a coincidence
 
 The centre pixel must be in the exact search mask, the parent position measured and free of a saturation warning. The search radius is one local pixel plus three times the square root of the largest eigenvalue of the predicted position covariance in arcseconds squared. We omit unusable covariance and radii above 2.5 pixels or 28 arcseconds. This is a geometric gate, not a calibrated probability.

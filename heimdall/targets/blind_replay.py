@@ -30,7 +30,8 @@ from .control_series import finite
 from .investigate import TARGET_SCHEMA, target_result_hash
 from .recheck import PIN, _invalid, _load
 
-METHOD = "pinned_blind_search/1"
+LEGACY_METHOD = "pinned_blind_search/1"
+METHOD = "pinned_blind_search/2"
 KIND = "PINNED_FIELD_SEARCH"
 SHA = re.compile(r"[0-9a-f]{64}")
 
@@ -178,12 +179,40 @@ def _context_hash(result):
     )
 
 
+def _support_hash(result):
+    """Bind the supplementary measurements displayed by the exposure review.
+
+    The general pipeline core omits rejections and time-varying validation
+    references. Here the recorded measurements matter, not the registry time.
+    """
+    experiments = (result.get("validation") or {}).get("runs") or []
+    solar = (result.get("context") or {}).get("small_bodies") or {}
+    return canonical_hash(
+        [
+            result.get("data_origin"),
+            result.get("rejected_detections"),
+            [[o["obs_id"], o.get("detection"), o.get("exclusion_reasons")] for o in result["observations"]],
+            solar.get("matches"),
+            [
+                [r.get(k) for k in ("procedure", "procedure_version", "outcome", "metrics", "reasons")]
+                for r in experiments
+                if r.get("procedure") in ("injection_recovery", "null_detection_inverted")
+            ],
+        ]
+    )
+
+
 def _matches(result, run_id, payload):
     replay = result.get("replay") or {}
     return (
         result.get("run_id") == run_id
         and replay.get("request") == payload
         and replay.get("context_hash") == _context_hash(result)
+        and (
+            payload.get("method") == LEGACY_METHOD
+            or payload.get("method") == METHOD
+            and replay.get("support_hash") == _support_hash(result)
+        )
         and result.get("results_hash") == canonical_hash(scientific_core(result))
     )
 
@@ -292,6 +321,10 @@ def execute(engine, payload, progress=None, *, save=True, collect_solar=False, s
     validated, doc, products, cal, ms, region = _request(
         engine, payload["version"], payload["band_id"], payload["run_validation"]
     )
+    # Reproduce the original fingerprint for saved v1 runs. New searches
+    # always receive the current method through _request.
+    if payload.get("method") == LEGACY_METHOD:
+        validated["method"] = LEGACY_METHOD
     if validated != payload:
         _invalid("The pinned inputs, method or configuration changed. Preview the search again.")
     if collect_solar and (engine.settings.offline or doc["data_origin"] != "REAL"):
@@ -358,6 +391,8 @@ def execute(engine, payload, progress=None, *, save=True, collect_solar=False, s
         "context_hash": _context_hash(result),
         "acquisition": "Locally verified images and calibrations. See context for catalogue and ephemeris sources.",
     }
+    if payload["method"] == METHOD:
+        result["replay"]["support_hash"] = _support_hash(result)
     if collect_solar:
         result["solar_lookup"] = {
             "parent": solar_parent,
