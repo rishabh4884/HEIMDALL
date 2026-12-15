@@ -13,7 +13,7 @@ from pathlib import Path
 
 from heimdall.config import load_settings
 from heimdall.context import CachedService
-from heimdall.context.gaia import GaiaCatalogue, match_position, parse_stars
+from heimdall.context.gaia import GaiaCatalogue, gaia_cone_with_fallback, match_position, parse_stars
 from heimdall.context.small_bodies import (Prediction, FieldQuery, SmallBodyIdentifier, _sexagesimal, match_detections,
                                            parse_dec, parse_response, subject_status)
 from heimdall.contracts import AttentionLevel, CandidateKind, CheckState, ErrorCode, HeimdallError, ResultOutcome
@@ -110,6 +110,29 @@ class ContextServiceTests(unittest.TestCase):
         self.assertEqual((live.status, live.from_cache, live.n_stars), ("COMPLETED", False, 2))
         again = GaiaCatalogue(self.service("gaia", RuntimeError("must not be called"), offline=True)).cone(150, 2, 0.1, 21)
         self.assertEqual((again.status, again.from_cache, again.n_stars), ("COMPLETED", True, 2))
+
+    def test_same_cone_falls_back_to_cached_esa_but_never_reinterprets_a_valid_empty_result(self):
+        service = self.service("gaia", HttpResponse(503, b""), HttpResponse(200, GAIA_CSV.encode()))
+        live = gaia_cone_with_fallback(service, 150, 2, .1, 21)
+        self.assertEqual([a["status"] for a in live.attempts], ["FAILED", "COMPLETED"])
+        self.assertIn("ESA", live.service)
+        cached = self.service("gaia", RuntimeError("must not be called"), offline=True)
+        replay = gaia_cone_with_fallback(cached, 150, 2, .1, 21)
+        self.assertEqual([a["status"] for a in replay.attempts], ["OFFLINE_NOT_CACHED", "COMPLETED"])
+        self.assertTrue(replay.from_cache)
+        self.assertEqual(replay.stars, live.stars)
+        empty = self.service("gaia", HttpResponse(200, (GAIA_CSV.splitlines()[0]+"\n").encode()), RuntimeError("second query"))
+        result = gaia_cone_with_fallback(empty, 150, 2, .1, 21)
+        self.assertEqual((result.status, result.n_stars, len(result.attempts)), ("COMPLETED", 0, 1))
+
+    def test_invalid_gaia_rows_cannot_be_reported_as_a_complete_empty_sky(self):
+        for item in ("not a number", "-0.11", "360", "nan"):
+            with self.assertRaises(ValueError):
+                parse_stars(GAIA_CSV.replace("150.0,", item+","))
+        with self.assertRaises(ValueError):
+            parse_stars(GAIA_CSV.replace("222,", "111,"))
+        with self.assertRaises(ValueError):
+            parse_stars(GAIA_CSV.splitlines()[0]+"\n1,200,50\n")
 
     def test_sbident_parsing_and_request_format(self):
         preds, version = parse_response(json.dumps(SB_DOC_EXAMPLE).encode())

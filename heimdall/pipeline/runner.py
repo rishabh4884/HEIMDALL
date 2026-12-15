@@ -45,7 +45,7 @@ from ..engine.spectral import assemble_spectrum, compare_point_sets
 from ..engine.stats import bonferroni
 from ..engine.temporal import SeriesPoint, build_epochs, build_series, iso_utc, photometric_error_model, variability_test
 from ..context import CachedService
-from ..context.gaia import GaiaCatalogue, match_position
+from ..context.gaia import gaia_cone_with_fallback, match_position
 from ..context.small_bodies import (SBIDENT_URL, SmallBodyIdentifier, confirm_across_subjects, match_detections, search_radius,
                                     subject_status)
 from ..engine.skygeom import offsets_arcsec
@@ -534,8 +534,8 @@ class InvestigationPipeline:
             self._end(rec, ComputationStatus.NOT_APPLICABLE, [context_reason])
         else:
             cp = cfg.context
-            gq = GaiaCatalogue(CachedService("gaia", self.settings, min_interval_s=cp.sb_min_interval_s)).cone(
-                region.ra_deg, region.dec_deg, region.radius_deg + 0.02, cp.gaia_g_max)
+            gq = gaia_cone_with_fallback(CachedService("gaia", self.settings, min_interval_s=cp.sb_min_interval_s),
+                                         region.ra_deg, region.dec_deg, region.radius_deg + 0.02, cp.gaia_g_max)
             stars = {s.source_id: s for s in gq.stars}
             if gq.status == "COMPLETED":
                 for c in clusters:
@@ -559,7 +559,7 @@ class InvestigationPipeline:
                         context["registration_vs_gaia"].append({"obs_id": o, "n_stars": len(a), "mean_offset_arcsec": m.tolist(),
                                                                 "se_arcsec": se.tolist(), "significance": chi2_significance(z2, 2)})
             context["gaia"] = {"service": gq.service, "status": gq.status, "reason": gq.reason, "from_cache": gq.from_cache,
-                               "n_stars": gq.n_stars, "g_max": gq.g_max, "region": gq.region,
+                               "n_stars": gq.n_stars, "g_max": gq.g_max, "region": gq.region, "attempts": gq.attempts,
                                "n_sources_matched": sum(1 for m in gaia_match.values() if m.get("status") == "MATCH"),
                                "stars": [{"source_id": s.source_id, "ra": s.ra, "dec": s.dec, "ref_epoch": s.ref_epoch,
                                           "g_mag": s.g_mag, "pmra": s.pmra, "pmdec": s.pmdec, "parallax": s.parallax}

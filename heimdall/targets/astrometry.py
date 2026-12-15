@@ -21,6 +21,7 @@ import math
 from dataclasses import asdict, dataclass, field
 
 from ..context import CachedService, form
+from ..context.gaia import gaia_cone_with_fallback as gaia_cone_with_fallback  # noqa: PLC0414 - public re-export
 from ..engine.skygeom import angular_separation_deg
 from .registry import TargetSpec
 
@@ -147,20 +148,6 @@ def _f(x: str | None) -> float | None:
     return v if math.isfinite(v) else None
 
 
-def gaia_cone_with_fallback(service: CachedService, ra: float, dec: float, radius_deg: float, g_max: float):
-    """Gaia DR3 cone: IRSA first, then the ESA Gaia archive. The attempts are recorded on the returned query."""
-    from ..context.gaia import GAIA_ENDPOINTS, GaiaCatalogue
-    attempts = []
-    q = None
-    for ep in GAIA_ENDPOINTS:
-        q = GaiaCatalogue(service, ep).cone(ra, dec, radius_deg, g_max)
-        attempts.append({"service": q.service, "status": q.status, "reason": q.reason})
-        if q.status == "COMPLETED":
-            break
-    q.attempts = attempts  # type: ignore[attr-defined]
-    return q
-
-
 def _gaia_query(spec: TargetSpec, service: CachedService):
     """Cone query with the selection rule pushed to the server, so large fields stay cheap. IRSA first, ESA as fallback."""
     from ..context.gaia import COLUMNS, GAIA_ENDPOINTS, CatalogueQuery, parse_stars
@@ -179,7 +166,7 @@ def _gaia_query(spec: TargetSpec, service: CachedService):
             return "TAP returned an error document"
         try:
             parse_stars(text)
-        except ValueError as exc:
+        except (ValueError, csv.Error) as exc:
             return str(exc)
         return None
 
@@ -191,11 +178,16 @@ def _gaia_query(spec: TargetSpec, service: CachedService):
         ans = service.fetch(url, body, validate=validate)
         attempts.append({"service": label, "status": ans.status, "reason": ans.reason})
         if ans.status == "COMPLETED":
-            stars = parse_stars(ans.body.decode("utf-8", errors="replace"))
+            try:
+                stars = parse_stars(ans.body.decode("utf-8", errors="replace"))
+            except (ValueError, csv.Error) as exc:
+                attempts[-1].update(status="FAILED", reason=str(exc))
+                q = CatalogueQuery(label, "FAILED", str(exc), ans.from_cache, 0, spec.max_g_mag, region)
+                continue
             q = CatalogueQuery(label, "COMPLETED", "", ans.from_cache, len(stars), spec.max_g_mag, region, stars)
             break
         q = CatalogueQuery(label, ans.status, ans.reason, False, 0, spec.max_g_mag, region)
-    q.attempts = attempts  # type: ignore[attr-defined]
+    q.attempts = attempts
     return q
 
 

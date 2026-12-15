@@ -1,4 +1,4 @@
-"""Gaia DR3 stars from IRSA TAP (table ``gaia_dr3_source``).
+"""Gaia DR3 stars from IRSA TAP or the ESA Gaia archive.
 
 Positions are propagated from ``ref_epoch`` (Julian year, 2016.0 for DR3) to the subject's mean
 epoch with the catalogue proper motion. A source matches a star when
@@ -72,6 +72,7 @@ class CatalogueQuery:
     g_max: float
     region: list[float]
     stars: list[Star] = field(default_factory=list)
+    attempts: list[dict] = field(default_factory=list)
 
 
 def _num(text: str) -> float | None:
@@ -84,13 +85,16 @@ def _num(text: str) -> float | None:
 
 def parse_stars(text: str) -> list[Star]:
     reader = csv.DictReader(io.StringIO(text))
-    if reader.fieldnames is None or any(c not in reader.fieldnames for c in COLUMNS):
+    if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames) or any(c not in reader.fieldnames for c in COLUMNS):
         raise ValueError(f"Gaia response lacks columns: {[c for c in COLUMNS if c not in (reader.fieldnames or [])]}")
-    out = []
+    out, ids = [], set()
     for row in reader:
         ra, dec = _num(row["ra"]), _num(row["dec"])
-        if ra is None or dec is None:
-            continue
+        ident = row["source_id"]
+        if (None in row or None in row.values() or not ident or not ident.isascii() or not ident.isdecimal()
+                or ident in ids or ra is None or not 0 <= ra < 360 or dec is None or not -90 <= dec <= 90):
+            raise ValueError("Invalid or duplicate source, incomplete row or unusable position in the Gaia response")
+        ids.add(ident)
         out.append(Star(source_id=row["source_id"], ra=ra, dec=dec, ra_error_mas=_num(row["ra_error"]) or 0.0,
                         dec_error_mas=_num(row["dec_error"]) or 0.0, pmra=_num(row["pmra"]), pmdec=_num(row["pmdec"]),
                         pmra_error=_num(row["pmra_error"]), pmdec_error=_num(row["pmdec_error"]),
@@ -116,16 +120,35 @@ class GaiaCatalogue:
                 return "TAP returned an error document"
             try:
                 parse_stars(text)
-            except ValueError as exc:
+            except (ValueError, csv.Error) as exc:
                 return str(exc)
             return None
 
         ans = self.service.fetch(url, body, validate=validate)
         if ans.status != "COMPLETED":
             return CatalogueQuery(label, ans.status, ans.reason, False, 0, g_max, [ra, dec, radius_deg])
-        stars = parse_stars(ans.body.decode("utf-8", errors="replace"))
+        try:
+            stars = parse_stars(ans.body.decode("utf-8", errors="replace"))
+        except (ValueError, csv.Error) as exc:
+            return CatalogueQuery(label, "FAILED", str(exc), ans.from_cache, 0, g_max, [ra, dec, radius_deg])
         return CatalogueQuery(label, "COMPLETED", "", ans.from_cache, len(stars), g_max,
                               [ra, dec, radius_deg], stars)
+
+
+def gaia_cone_with_fallback(service: CachedService, ra: float, dec: float, radius_deg: float, g_max: float) -> CatalogueQuery:
+    """Try the same DR3 cone at ESA when the primary archive cannot serve it.
+
+    A valid, empty catalogue is already a complete answer. Cached ESA replies
+    are also usable during local blind replays without network access.
+    """
+    attempts = []
+    for endpoint in GAIA_ENDPOINTS:
+        q = GaiaCatalogue(service, endpoint).cone(ra, dec, radius_deg, g_max)
+        attempts.append({"service": q.service, "status": q.status, "reason": q.reason})
+        if q.status == "COMPLETED":
+            break
+    q.attempts = attempts
+    return q
 
 
 def match_position(ra: float, dec: float, cov_arcsec2, mjd: float, stars: list[Star], floor_arcsec: float,
