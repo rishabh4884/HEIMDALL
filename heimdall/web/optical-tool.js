@@ -6,7 +6,7 @@ function fresh(radius = 3) {
   return { radius, field: null, selected: "", series: null, visit: 0, band: "G", period: null, error: "" };
 }
 
-export function opticalTool({ client, sky, roots, visible, panelWidth, openField, download, pause, focusGaia }) {
+export function opticalTool({ client, sky, roots, visible, panelWidth, openField, download, pause, focusGaia, openGround, changeStar }) {
   let query, timer, rev = 0, s = fresh(), expanded = false, pending = false;
 
   function reset() {
@@ -82,6 +82,7 @@ export function opticalTool({ client, sky, roots, visible, panelWidth, openField
   }
   function choose(id, focus = true) {
     if (!s.field?.sources?.some(p => p.source_id === id)) return;
+    changeStar?.(id);
     ++rev;
     pending = false;
     clearTimeout(timer);
@@ -121,12 +122,17 @@ export function opticalTool({ client, sky, roots, visible, panelWidth, openField
       case "search": case "collect": return read(true);
       case "retry": return read();
       case "radius":
+        changeStar?.(null);
         ++rev;
         pending = false;
         s = { ...fresh(s.radius === 3 ? 12 : 3), offline: s.offline };
         render();
         return read();
       case "source": return choose(value);
+      case "ground":
+        if (s.selected && s.series?.status === "COMPLETED" && s.series.source.source_id === s.selected)
+          openGround({ ...query, radius: s.radius, source_id: s.selected });
+        return;
       case "fit": return fit();
       case "field": {
         const p = s.field.sources.find(r => r.source_id === s.selected);

@@ -1,5 +1,6 @@
 import { describe } from "./api.js";
 import { opticalTool } from "./optical-tool.js";
+import { groundTool } from "./ground-tool.js";
 import { finite, h, number, para } from "./records.js";
 import { drawSurvey, frameSurvey, surveyMarkerLabel, surveyMarkers } from "./survey-map.js";
 import { frameSummary, surveyView, visitDetail } from "./survey-view.js";
@@ -37,11 +38,15 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
     key.hidden = !on && !markers.length;
     sky.requestDraw();
   }
-  const optical = opticalTool({ client, sky, visible, roots, panelWidth: () => side ? panel.offsetWidth + 16 : 0, openField, download, pause, focusGaia });
+  const panelWidth = () => side ? panel.offsetWidth + 16 : 0;
+  const ground = groundTool({ client, sky, panelWidth, download, pause: () => { pause(); stopPlayback(); },
+    openSurveys: () => linked() ? popup.win.focus() : openPanel("surveys") });
+  const optical = opticalTool({ client, sky, visible, roots, panelWidth, openField, download, pause, focusGaia,
+    openGround: q => ground.open(subject, state.gen, q), changeStar: ground.starChanged });
   sky.historyLayer = (map, g) => {
-    if (!visible()) return;
-    if (markers.length) drawSurvey(map, g, markers, gaiaFocused ? null : active, chosen);
-    if (gaiaFocused) optical.draw(map, g);
+    if (visible() && markers.length) drawSurvey(map, g, markers, gaiaFocused ? null : active, chosen);
+    if (visible() && gaiaFocused) optical.draw(map, g);
+    ground.draw(map, g);
   };
 
   function render() {
@@ -109,6 +114,7 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
   }
   function pick(id, frame, playing = false) {
     if (!playing) pause();
+    if (id.startsWith("ztf:")) return ground.pick(id.slice(4));
     if (id.startsWith("gaia:")) return optical.choose(id.slice(5));
     if (gaiaFocused) focusGaia(false);
     const mark = markers.find(m => m.id === id);
@@ -176,7 +182,7 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
   }
 
   function sync(force = false) {
-    if (!visible()) return;
+    if (!visible() && !ground.active()) return;
     if (generation !== state.gen) {
       generation = state.gen;
       override = null;
@@ -185,6 +191,8 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
     if (!force && subject.loading === !!state.loading) return;
     reset();
     subject = { ...surveySubject(state, override, fieldCenter() || sky.view), offline: state.health?.offline, loading: !!state.loading };
+    ground.sync(subject, state.gen);
+    if (!visible()) return;
     optical.sync(subject);
     for (const el of roots()) el.parentElement.scrollTop = 0;
     if (linked()) popup.win.document.body.scrollTop = 0;
@@ -205,6 +213,7 @@ export function createSurveyTool({ client, state, sky, openPanel, fieldCenter, o
     switch (name) {
       case "centre": override = { ra: sky.view.ra, dec: sky.view.dec }; return sync(true);
       case "return": override = null; return sync(true);
+      case "ground": return ground.open(subject, state.gen);
       case "fit": return fit();
       case "export": return download(JSON.stringify(subject.data, null, 2), `survey-${subject.data.key}.json`, "application/json");
       case "collect": return read(true);

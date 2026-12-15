@@ -143,7 +143,8 @@ export function surveyView(s) {
     ${d?.created_at ? button("export", "Infrared record ↓") : ""}</div>`;
   const body = `<h3>${h(s.name)}</h3>${context}${s.query ? `<section class="gaia-tool">
     <button type="button" data-optical="toggle" aria-expanded="false"><strong>Gaia DR3 · Optical</strong><small></small></button>
-    <div data-optical-content hidden></div></section>` : ""}`;
+    <div data-optical-content hidden></div></section>
+    ${button("ground","<strong>ZTF DR24 · Ground</strong><small>Light curves at this position ↗</small>","","ztf-open")}` : ""}`;
   if (s.disabled) return (s.disabledCentre ? `<h3>${h(s.name)}</h3>` : body) + para(s.disabled);
   if (s.error) return body + empty(s.error, true) + button("reload", "Reload local status");
   if (!d) return body + empty("Reading local history…");

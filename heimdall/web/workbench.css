@@ -1253,3 +1253,104 @@ dialog .signal-review { padding:0 0 15px; }
 @media (prefers-reduced-motion:no-preference) {
   .signal-review button { transition:background-color .13s ease-out; }
 }
+
+/* ZTF. The native companion shares one exposure across time, phase and sky. */
+.ztf-open { width:100%; display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:space-between; align-items:baseline;
+  text-align:left; border-radius:5px; background:#1c2536; padding:10px; margin:0 0 10px; }
+.ztf-open small { color:#abcdff; font-size:.82rem; }
+.ztf-open:hover { background:#273452; }
+body.ztf-window { overflow:auto; background:#0d1019; }
+.ztf { --blue:#8bcfff; --violet:#c4a2ff; --fine:#a8b3ce; color:var(--ink); font-size:.9rem; line-height:1.4;
+  font-variant-numeric:tabular-nums; max-width:1390px; margin:auto; container-type:inline-size; padding:0 clamp(12px,2vw,30px) 32px; }
+.ztf-local { position:fixed; top:6dvh; right:1vw; margin:0 0 0 auto; width:min(985px,97vw); height:min(800px,88dvh);
+  overflow:auto; overscroll-behavior:contain; background:var(--paper); border:0; border-radius:8px; z-index:18; resize:both; box-shadow:0 15px 90px #000a; }
+.ztf-head,.ztf-actions,.ztf-instrument,.ztf-readout,.ztf-exposure-info,.ztf-track,.ztf-verdict { display:flex; gap:7px 14px; align-items:center; flex-wrap:wrap; }
+.ztf-head { padding:14px 0; justify-content:space-between; border-bottom:1px solid var(--rule); }
+.ztf-head > div { min-width:0; overflow-wrap:anywhere; }
+.ztf-head h2 { font-weight:600; letter-spacing:-.015em; margin:3px 0; font-size:1.15rem; }
+.ztf-head p,.ztf .compact,.ztf small,.ztf-exposure-info,.ztf .ztf-actions label,.ztf .ztf-fold > span { font-size:.83rem; color:var(--fine); }
+.ztf-head small { color:var(--blue); font-size:.72rem; font-weight:650; letter-spacing:.1em; }
+.ztf .quiet,.ztf .primary,.ztf select,.ztf input:not([type=range],[type=checkbox]) { min-height:31px; font-size:.83rem; padding:5px 9px; width:auto; max-width:100%; }
+.ztf .quiet { border:0; background:#1d2435; font-weight:525; white-space:normal; }
+.ztf .quiet:hover,.ztf-year:hover { background:#272f47; }
+.ztf button[aria-pressed=true] { background:#353059; color:#eee7ff; }
+.ztf label { display:flex; flex-wrap:wrap; align-items:center; gap:5px; min-width:0; }
+.ztf .compact { margin:7px 0 10px; max-width:95ch; line-height:1.48; }
+.ztf .facts dd { overflow-wrap:anywhere; }
+.ztf .facts { font-size:.82rem; margin:8px 0; }
+.ztf .record-detail { margin:8px 0 14px; }
+.ztf .record-detail summary { font-size:.86rem; }
+.ztf-notice { margin:8vh auto 24px; max-width:65ch; padding:18px; background:#151b2b; border-radius:7px; }
+.ztf-notice > button { margin:7px 12px 0 0; }
+.ztf-notice progress { width:100%; display:block; accent-color:var(--blue); margin:15px auto; }
+.ztf-instrument { padding:12px 0 14px; justify-content:space-between; gap:9px 22px; }
+.ztf-instrument > label { display:grid; flex:1 1 255px; font-size:.82rem; color:var(--fine); }
+.ztf-instrument > label select { color:var(--ink); font-family:var(--mono); width:100%; }
+.ztf-instrument > div,.ztf-verdict > div,.ztf-readout > div { display:grid; gap:3px; }
+.ztf-instrument strong,.ztf-readout strong { font:550 .97rem/1.35 var(--mono); }
+.ztf-verdict { background:linear-gradient(110deg,#172337,#1d1c31); justify-content:space-between;
+  padding:12px 15px; border-radius:6px; box-shadow:inset 3px 0 #7392ee; }
+.ztf-verdict > div:nth-child(2) { text-align:right; }
+.ztf-verdict strong { font-size:1.05rem; font-weight:610; }
+.ztf-verdict span,.ztf-readout span { font-size:.82rem; color:#bfcae3; }
+.ztf-pair,.ztf-check { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:14px 0; align-items:start; }
+.ztf-pair > :only-child { grid-column:1/-1; max-width:740px; width:100%; margin:auto; }
+.ztf-check { grid-template-columns:minmax(238px,.78fr) minmax(0,1.22fr); border-bottom:1px solid var(--rule); padding:10px 0 16px; }
+.ztf-chart { margin:0; padding:8px; min-width:0; background:#121825; border-radius:6px; }
+.ztf-chart figcaption { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:6px; margin:2px 6px 6px; }
+.ztf-chart figcaption span { font-size:.82rem; color:var(--fine); }
+.ztf-chart svg { width:100%; height:auto; stroke-width:1; overflow:visible; display:block; }
+.ztf-chart text { fill:#b4bcd1; font:11px var(--mono); stroke:none; }
+.ztf-chart .axis { stroke:#384055; }
+.ztf-chart .year { stroke:#67779c; stroke-dasharray:1 5; }
+.ztf-chart .uncertainty,.ztf-chart .resid { stroke:#92b6ea; opacity:.33; }
+.ztf-chart .forecast { stroke:var(--violet); stroke-width:2; }
+.ztf-chart .ztf-dot { fill:var(--blue); fill-opacity:.8; stroke:none; cursor:crosshair; }
+.ztf-chart .discard { fill:#141c2a; stroke:#998abb; }
+.ztf-chart .ztf-halo { fill:none; stroke:#d394ff; stroke-width:2px; filter:drop-shadow(0 1px 2px #161320); }
+.ztf-chart .ztf-dot:hover,.ztf-chart .ztf-dot:focus-visible,.ztf-chart .ztf-dot[aria-pressed=true] {
+  fill:#ecebff; fill-opacity:1; stroke:#bb82ff; stroke-width:2; r:5px; }
+.ztf-chart .ztf-dot:focus-visible { outline:0; stroke-width:3; }
+.ztf-chart .ztf-pin { stroke:var(--blue); fill:#1b2b49; cursor:pointer; stroke-width:2; }
+.ztf-chart .ztf-pin:hover,.ztf-chart .ztf-pin:focus-visible { fill:var(--blue); }
+.ztf-chart .sampling { stroke:var(--violet); stroke-width:1.25; stroke-dasharray:4 2; }
+.ztf-chart .power { stroke:var(--blue); }
+.ztf-chart .fold { stroke:#9caefd; }
+.ztf-chart .gaia,.ztf-chart .accept-radius { stroke:var(--violet); stroke-dasharray:4 5; }
+.ztf-actual { color:var(--blue); } .ztf-expect { color:var(--violet); }
+.ztf-offset svg { max-height:240px; }
+.ztf-actions { gap:6px 8px; }
+.ztf-scrub { margin:10px 0; }
+.ztf-track { display:flex; margin-top:7px; }
+.ztf-track input { flex:1; min-width:0; margin:0; min-height:26px; cursor:ew-resize; }
+.ztf-track output { font:.82rem var(--mono); min-width:9ch; text-align:right; }
+.ztf-reading { padding:11px 14px; background:#182235; border-radius:5px; }
+.ztf-readout { justify-content:space-between; gap:10px; }
+.ztf-readout strong { color:#cceaff; }
+.ztf-exposure-info { margin-top:8px; }
+.ztf-exposure-info strong { color:#dabfff; }
+.ztf-year { width:100%; border-radius:4px; display:grid; grid-template-columns:1fr minmax(34px,1fr) 8ch;
+  align-items:center; gap:10px; text-align:left; min-height:32px; font-size:.84rem; }
+.ztf-year strong { text-align:right; }
+.ztf-year svg { width:100%; height:16px; stroke:#858faa; }
+.ztf-year rect { fill:var(--violet); stroke:none; }
+.ztf-year rect.gain { fill:var(--blue); }
+.ztf-years small { display:block; margin:3px 0 6px; }
+.ztf .table-wrap { max-height:390px; margin-top:10px; }
+.ztf .table-wrap :is(th,td) { white-space:nowrap; }
+.ztf [data-ztf-rows] :is(th,td):first-child { position:sticky; left:0; background:#151927; }
+.ztf [data-ztf-rows] th:first-child { z-index:2; }
+.ztf [data-ztf-rows] td:nth-child(7) { min-width:140px; white-space:normal; }
+.ztf .text-button { min-height:29px; }
+@container (max-width:730px) {
+  .ztf-pair,.ztf-check { grid-template-columns:minmax(0,1fr); }
+  .ztf-verdict > div:nth-child(2) { text-align:left; }
+  .ztf-head { padding-top:10px; }
+  .ztf-instrument { justify-content:flex-start; }
+  .ztf-instrument > label { flex-basis:100%; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .ztf .quiet,.ztf-year,.ztf-open { transition:background-color .14s ease; }
+  .ztf-chart .ztf-dot { transition:r .1s ease, fill .1s ease; }
+  .ztf-chart { animation:instrument-in 130ms ease-out; }
+}

@@ -109,6 +109,9 @@ function seriesView(s) {
   const screen = b.screen, best = screen.best, period = s.period || best?.period_days;
   const status = { REVIEW: "Candidate cycle", MODEL_SENSITIVE: "Peak depends on noise model", INCONCLUSIVE: "Inconclusive peak" };
   const count = b.visits.length;
+  const fixed = a.bands[a.default_band]?.screen?.best;
+  const ztf = button("ground", `<strong>Check this star in ZTF ↗</strong><small>${fixed ?
+    `Test Gaia ${h(a.default_band)} · ${fmt(fixed.period_days,3)} d` : "Inspect ground-based nights"}${s.period || s.band!==a.default_band ? " · original Gaia selection" : ""}</small>`, "", "ztf-open");
   const selector = bands.map(name => button("band", `${name} <small>${a.bands[name].accepted} / ${d.transits.length}</small>`,
     name, "quiet", `aria-pressed="${s.band === name}"`)).join("");
   const charts = `<div class="optical-plots">${magnitudePlot(b.visits, s.band, null, s.visit)}
@@ -118,7 +121,7 @@ function seriesView(s) {
   const alternatives = best && screen.alternatives.length ? `<div class="period-controls"><span>Fold at</span>${[best,...screen.alternatives].map((p,i) =>
     button("period", `${fmt(p.period_days,1)} d`, i, "quiet", `aria-pressed="${period === p.period_days}" title="Power ${fmt(p.power)}"`)).join("")}</div>` : "";
   return `<div class="band-selection" role="group" aria-label="Gaia band and retained transit counts">${selector}</div>
-    <div class="gaia-outcome">${info}</div>${charts}
+    <div class="gaia-outcome">${info}</div>${ztf}${charts}
     ${count ? `<div class="optical-choice"><div data-optical-current>${visitInfo(s)}</div>
       <input type="range" min="0" max="${count-1}" value="${s.visit}" step="1" aria-label="Optical visit" data-optical-slider ${count < 2 ? "disabled" : ""}></div>` : ""}
     ${best ? alternatives + para(s.period ? "Alternative fold for inspection. Statistics refer to the strongest peak." :

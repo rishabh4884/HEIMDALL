@@ -4,6 +4,12 @@ A periodic pattern can be convincing in one telescope's observations and fail wh
 
 ## Run a check
 
+Open **Survey history** on the sky and choose **ZTF DR24 · Ground** for the active position. For a second telescope's test of a Gaia period, open **Gaia DR3 · Optical**, select a source, load its transits and choose **Check this star in ZTF**. Opening the companion reads local results. **Collect ZTF measurements** requests missing public data. Changing the sky investigation clears the previous record and sky marker.
+
+Pick a filter and object from the menu. Select a dot, scrub the night slider, type a date or jump to the brightest and faintest retained nights. **Locate on sky** frames the actual exposure (ring) and expected position (+). A nightly median can combine multiple exposures. The default marker is the exposure closest to that median. Use the exposure selector for the others. Changing the phase display only refolds the same nights.
+
+Select a year to compare measured deviations with predictions from the other years. Inspect phase coverage and the ZTF sampling window before interpreting agreement. The position plot points east to the left. Select a hollow point or a rejection reason to examine excluded rows. **Find selection** returns the table to the active exposure. **Record ↓** exports the entire JSON, including rows outside the current filter.
+
 For a position in degrees, use `python3 -m heimdall ground-history --ra 150.1 --dec 2.2`. For a saved field use `--version tinv:…` or `--target` with a saved target ID. All three history commands use the same field options. To test a particular Gaia source, select its exact ID from the [Gaia history](OPTICAL_HISTORY.md) and keep the same field and search radius throughout.
 
 ```sh
