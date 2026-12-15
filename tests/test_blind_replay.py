@@ -251,6 +251,17 @@ class SavedSearch(unittest.TestCase):
             code, view = self.api.handle("GET", path, {}, None)
         self.assertEqual((code, view["schema"], view["request"]), (200, "heimdall.peak_map/1", payload))
         self.assertEqual(view.pop("map_hash"), canonical_hash(view))
+        self.assertNotIn("forecast", view)
+        with patch("socket.create_connection", side_effect=AssertionError("network")):
+            _, extended = self.api.handle("GET", path, {"forecast": ["1"]}, None)
+        self.assertEqual(extended.pop("map_hash"), canonical_hash(extended))
+        preview = extended.pop("forecast")
+        self.assertEqual(extended, view)
+        self.assertEqual(preview["reason"], "DIFFERENT_METHOD")
+        self.assertNotIn("rows", preview)
+        for query in ({"forecast": ["0"]}, {"forecast": ["1", "1"]}, {"method": ["ground_truth"]}):
+            with self.assertRaises(ApiError):
+                self.api.handle("GET", path, query, None)
         self.assertEqual(view["support_hash"], result["replay"]["support_hash"])
         self.assertEqual(len(view["validation"]["runs"]), 2)
         self.assertNotIn("detections", view)

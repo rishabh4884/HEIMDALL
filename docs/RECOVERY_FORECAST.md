@@ -50,6 +50,16 @@ All values are percentage points. The combined estimate beat the constant on all
 
 A typical error is not a per-image confidence interval. These twelve directions cover a limited instrument and processing population. The 7× noise levels are different physical fluxes in different exposures. A high expected recovery at that relative brightness does not imply greater sensitivity at the same flux. The actual signal test remains the way to measure the response. A forecast has no effect on the flux, detection thresholds, association, evidence grade or ranking of scientific hypotheses.
 
+## Reviewing a saved search
+
+Use `python3 -m heimdall target forecast RUN_ID --json` or request `GET /api/v1/runs/RUN_ID/peak-map?forecast=1`. These paths read local measurements only. The ordinary peak map keeps its original representation. The extended map includes the preview and commits to it in a separate map hash. A preview has its own digest, run and parent hashes, training and evaluation digests, regression terms, clipping flag and validation errors. No stored run changes.
+
+The runtime checks the saved comparison and the pinned parent, their image lists and processing configuration. Only real data from the tested instrument and reduction with a crop radius in [0.04°, 0.06°] qualify. A new direction uses the eleven-field fit. A matching target key, centre within one degree, observation ID or product digest selects a fit that omitted the entire overlapping field. Multiple overlaps disable the preview. Each of these ten-field fits also passed the published review criteria on the same reserved directions. This is a safeguard against self-prediction. It contributes no additional independent test fields.
+
+The model withholds any estimate outside the training range of either feature. A clipped estimate **within** those ranges retains its flag. Missing inputs, masks, differing methods and saturation are reported separately. In the original 240 images, 225 had previews, six were out of range and nine were excluded. In the reserved 144 images, 130 had previews, two were out of range and twelve were excluded. Both sets reproduced the corresponding offline predictions.
+
+For a measurement, use `python3 -m heimdall target contrast RUN_ID --obs-id OBSERVATION_ID --json`. This requires the actual cached files. Compare `summary.field.common_recovered` at the index of 7 in `levels` to the number of common placements. At least eight common placements were required for the evaluation. The model cannot establish this count in advance. Even full recovery in the experiment says nothing on its own about whether the target is present.
+
 ## Reproduction
 
 From a repository checkout, these commands need no connection.
@@ -57,6 +67,9 @@ From a repository checkout, these commands need no connection.
 ```sh
 PYTHONPATH=. python3 scripts/validate_recovery_model.py audit docs/recovery/training.json
 PYTHONPATH=. python3 scripts/validate_recovery_model.py audit docs/recovery/training.json docs/recovery/heldout.json
+PYTHONPATH=. python3 scripts/export_recovery_forecast.py > /tmp/heimdall-recovery.json
 ```
+
+The export re-fits from the development table and verifies all review criteria before returning weights. The distributed calibration has a pinned canonical digest. Small floating-point differences between fitting platforms are possible. The regression tests compare rebuilt weights and reference scores numerically.
 
 To regenerate a sample from original cached files, pass the listed full run identifiers to `PYTHONPATH=. python3 scripts/validate_recovery_model.py collect RUN_ID ...` and save stdout as JSON. Each run must still have its matching parent version, original cutouts and calibration files. The repository carries derived experiment records only. The original products are available through [NASA/IPAC IRSA](https://irsa.ipac.caltech.edu/Missions/spherex.html).

@@ -158,8 +158,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--radius", type=int, choices=[3, 12], default=3, help="radius of the original Gaia field in arcminutes")
     s.add_argument("--json", action="store_true", help="include per-exposure measurements, masks, nights and period checks")
     s = sub.add_parser("target", help="named (NASA-01..05) or coordinate-addressable target investigations")
-    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "search-images", "contrast", "claims", "followup", "followup-run", "report"])
-    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. Use a saved tinv: version for recheck or search-images, a blind run ID for contrast.")
+    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "search-images", "contrast", "forecast", "claims", "followup", "followup-run", "report"])
+    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. Use a saved tinv: version for recheck or search-images, a blind run ID for contrast or forecast.")
     s.add_argument("--band-id", help="search-images: restrict the blind search to one saved repeated band")
     s.add_argument("--obs-id", help="contrast: exposure ID within the saved blind run supplied as target")
     s.add_argument("--fill-solar", action="store_true", help="search-images: ask JPL for missing small-body predictions, one request at a time")
@@ -604,6 +604,26 @@ def _target(engine, args) -> int:
     if args.action == "show":
         _print(engine.target_result(args.target), True)
         return 0
+    if args.action == "forecast":
+        from .server import RE_RUN
+        from .targets.recovery_forecast import forecast
+        if not RE_RUN.fullmatch(args.target or ""):
+            print("Supply a saved blind search ID.", file=sys.stderr)
+            return 2
+        report = forecast(engine, engine.load(args.target))
+        if args.json:
+            _print(report, True)
+        else:
+            print(report["scope"])
+            if report["status"] == "COMPLETED":
+                v = report["validation"]
+                print(f"Review only · absolute error {v['all']['mae']*100:.2f} points across {v['fields']} independent fields")
+                for obs, row in report["rows"].items():
+                    text = f"{row['estimate']:.1%} expected" if row["status"] == "PREVIEW" else row["reason"]
+                    print(f"{obs} · {text}")
+            else:
+                print(f"Preview unavailable · {report['reason']}. Use target contrast for a direct test.")
+        return 0 if report["status"] == "COMPLETED" else 1
     if args.action == "contrast":
         from .server import RE_RUN
         from .targets.contrast_review import ContrastReview

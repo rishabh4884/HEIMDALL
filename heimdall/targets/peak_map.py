@@ -17,7 +17,7 @@ from .recheck import _invalid
 SCHEMA = "heimdall.peak_map/1"
 
 
-def peak_map(run):
+def peak_map(run, *, forecast_engine=None):
     run_id = run["run_id"]
     replay = run.get("replay") or {}
     request = replay.get("request")
@@ -125,5 +125,8 @@ def peak_map(run):
         },
         "n_candidates": len(run.get("candidates") or []),
     }
+    if forecast_engine is not None:
+        from .recovery_forecast import forecast
+        result["forecast"] = forecast(forecast_engine, run)
     result["map_hash"] = canonical_hash(result)
     return result

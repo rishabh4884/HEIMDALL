@@ -36,6 +36,7 @@ Endpoints (prefix ``/api/v1``):
                                        -> 200 stored identical run, or 202 durable FIELD_INVESTIGATION job
   GET  /runs/{run_id}                  a saved blind-pipeline run (heimdall investigation.json)
   GET  /runs/{run_id}/peak-map         projected peak positions and coverage for one saved-image search
+                                       use ?forecast=1 for a read-only preview of simulated-source recovery
   GET  /runs/{run_id}/contrast?obs_id=  local PSF response and added-source checks for one exposure
   POST /runs/{run_id}/ephemerides      {}    fill missing JPL checks on a new search of the same local images
   GET  /jobs[?state=&kind=&limit=]     job list
@@ -425,7 +426,9 @@ class Api:
             if len(p) == 3 and p[2] == "peak-map":
                 from .targets.peak_map import peak_map
 
-                return 200, peak_map(result)
+                if query and query != {"forecast": ["1"]}:
+                    raise ApiError(400, "INPUT_INVALID", "Use forecast=1 for a recovery preview, or omit it.")
+                return 200, peak_map(result, forecast_engine=self.engine if query else None)
             if len(p) == 3 and p[2] == "contrast":
                 from .targets.contrast_review import ContrastReview
 
