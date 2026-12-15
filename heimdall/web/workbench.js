@@ -9,6 +9,9 @@ import { sceneWindow } from "./scene-window.js";
 import { nativeLayer } from "./exposure-layer.js";
 import { activeRepeat } from "./repeat-view.js";
 import { repeatSky } from "./repeat-sky.js";
+import { peakTool } from "./peak-tool.js";
+import { peakEntry } from "./peak-view.js";
+import { savedFieldList, savedStudies } from "./saved-fields.js";
 import { createSurveyTool } from "./survey-tool.js";
 import { diveTrace } from "./dive-trace.js";
 import { repeatFindings } from "./trace-plan.js";
@@ -53,7 +56,7 @@ twin.onPair = (pair) => { state.twinPair = pair; syncUrl(false); };
 twin.onWindow = pop => openPanel(pop ? "none" : "twin");
 twin.onLocate = id => select("observation", id, {keepPanel:true});
 twin.onExport = pair => download(JSON.stringify(pair,null,2), "heimdall-pair.json", "application/json");
-const jobs = new JobTracker({ client, onChange: () => { renderJobBadge(); if ($("dialog").open && $("dialog").dataset.kind === "jobs") renderJobsDialog(); } });
+const jobs = new JobTracker({ client, onChange: jobChanged });
 
 const measurements = measurementWindow({
   state, matches, changeChart, toggleTable,
@@ -67,6 +70,23 @@ const surveys = createSurveyTool({ client, state, sky, openPanel, fieldCenter, d
 const native = nativeLayer({ sky,client,state,matches,root:$("native-layer"),inspect:id=>select("observation",id) });
 const repeats = repeatSky({sky,state,root:$("repeat-focus"),openPanel,openTray,refresh:renderVisuals,announce,
   play,stop:stopPlayback,inspect:(id,step)=>select("observation",id,{keepPanel:step,step})});
+const peaks=peakTool({state,sky,client,root:$("peak-focus"),dialog:$("dialog"),openDialog,
+  dialogContent:(...args)=>dialogContent(...args),submit,matches,play,stop:stopPlayback,
+  inspect:(id,step)=>select("observation",id,{keepPanel:step,step}),
+  begin() {
+    stopPlayback(); repeats.close(); tracer.stop(); clearFinding();
+    state.compare=null;
+    openPanel("none"); openTray(null);
+  },
+  advance(kind,version,band) {
+    if (kind==="original") return openRecord("version",version);
+    if (state.doc?.investigation_id!==version) return;
+    if (kind==="surveys") return openPanel("surveys");
+    if (kind==="followup") {openPanel("investigations"); return planFollowup();}
+    openPanel("charts");
+    changeChart(list(state.doc.analyses?.variability?.signed_repeats?.bands).length?"repeats":"flux",band);
+  },
+  refresh:renderVisuals,syncUrl,announce,notice,download});
 const scenes = sceneWindow({ state, matches, current:native.current, probe:native.point, onOpen: () => openPanel("none"), select(id) {
   const m = list(state.doc?.measurements).find(row => row.obs_id === id && matches(row));
   if (!m?.local_scene?.stamp) return;
@@ -98,6 +118,7 @@ const tracer = diveTrace({
 });
 
 function changeChart(kind, series = "") {
+  peaks.close();
   repeats.close();
   state.series = kind==="repeats" ? activeRepeat(state.doc,series)?.band_id || "" :
     kind === "flux" && list(state.doc?.analyses?.variability?.series).some(s => s.series_id === series) ? series : "";
@@ -143,7 +164,10 @@ function updateCompass() {
 // ---------------------------------------------------------------- URL and history
 function viewState() {
   const report = state.reviewFocus?.report || (state.trace[state.traceIndex]?.kind === "exposure-review" ? state.trace[state.traceIndex].data : null);
-  return { record: state.record, camera: sky.view, plane: state.plane, layers: state.layers, filters: state.filters, selection: state.selection,
+  const focus=peaks.active();
+  const record=focus && state.doc?.investigation_id ? {kind:"version",id:state.doc.investigation_id}:state.record;
+  return { record, camera: sky.view, plane: state.plane, layers: state.layers, filters: state.filters, selection: state.selection,
+    peaks:focus?.data.run_id,peakWide:focus?.wide,peakOffset:focus?.offset,
     frame: state.frame, tab: state.tab, chart: state.chart, series: state.series, axis: state.axis, tableView: state.tableView, compare: state.compare, twin: state.twinPair,
     review: report && reviewKey(report), control: state.reviewFocus?.controlId, separated: state.separated };
 }
@@ -159,6 +183,7 @@ function syncUrl(push) {
 addEventListener("popstate", () => applyUrl(parse(location.search), { fromHistory: true }));
 
 async function applyUrl(parsed, { initial = false, fromHistory = false, report = null } = {}) {
+  peaks.close();
   repeats.close();
   const request = ++viewRequest;
   applyingView = request;
@@ -194,6 +219,10 @@ async function applyUrl(parsed, { initial = false, fromHistory = false, report =
     if (state.compare) openTrace("compare", `${state.compare.a}..${state.compare.b}`, { push: false, request: () => client.get("/compare", { params: state.compare }) });
     if (!parsed.record && initial && !parsed.camera) showAllSky();
     render();
+    if (parsed.peaks && !state.error) {
+      await peaks.open(parsed.peaks,{restore:true,offset:parsed.peakOffset??null,wide:parsed.peakWide,camera:parsed.camera});
+      if (request!==viewRequest) return false;
+    }
     if (parsed.review && !state.error && state.doc?.investigation_id === parsed.record?.id) {
       const version = parsed.record.id;
       try {
@@ -225,6 +254,7 @@ const sameRecord = (a, b) => (a?.kind || null) === (b?.kind || null) && (a?.id |
 
 // ---------------------------------------------------------------- records
 async function loadRecord(record, { camera = null, fromHistory = false, push = false } = {}) {
+  peaks.close();
   repeats.close();
   const gen = ++state.gen;
   clearFinding();
@@ -447,6 +477,7 @@ function isVisible(sel) {
 }
 
 function updateFilter() {
+  peaks.close();
   repeats.close();
   stopPlayback();
   const num = (id) => $(id).value === "" || !finite($(id).valueAsNumber) ? undefined : $(id).valueAsNumber;
@@ -616,6 +647,8 @@ function pick(item, overlaps = []) {
 
 function choose(item) {
   $("overlap").hidden = true;
+  if (item.kind==="peak-offset") return peaks.pick(item.id);
+  if (item.kind==="peak-point") return peaks.showTable();
   if (item.kind === "repeat") return repeats.pick(item.id);
   if (item.kind === "survey") return surveys.pick(item.id);
   if (item.kind === "target") return openRecord("target", item.id);
@@ -632,7 +665,7 @@ function showOverlap(items) {
 }
 
 function onRegion(items, skyPolygon, mode) {
-  const all = orderItems([...new Map(items.filter((i) => i.kind && !["target", "survey", "repeat"].includes(i.kind)).map((i) => [`${i.kind}:${i.id}`, i])).values()]);
+  const all = orderItems([...new Map(items.filter((i) => i.kind && !["target", "survey", "repeat", "peak-offset", "peak-point"].includes(i.kind)).map((i) => [`${i.kind}:${i.id}`, i])).values()]);
   const plottedTotal = list(state.doc?.measurements).length + list(state.map?.layers?.detections).length;
   const plottedNow = canvasLayers().detections.length;
   state.region = { items: all, mode, sky: skyPolygon, hidden: activeFilters().length ? Math.max(0, plottedTotal - plottedNow) : 0 };
@@ -650,6 +683,7 @@ function selectVisible() {
 }
 
 function select(kind, id, {keepPanel=false,step=false}={}) {
+  if (!step) peaks.close();
   if (!step) repeats.close();
   clearFinding();
   state.selection = { kind, id };
@@ -743,6 +777,7 @@ function toggleSeparate() {
 function setPlane(value, { silent = false } = {}) {
   if (!Number.isInteger(value)) return;
   if (!silent && value!==state.plane) {
+    peaks.close();
     if (tracer.active()) tracer.stop();
     native.mosaic();
   }
@@ -807,6 +842,7 @@ function renderRibbon() {
 }
 
 function setEpoch(i, { push = false } = {}) {
+  peaks.close();
   repeats.close();
   const eps = epochs();
   $("epoch-match-result").textContent = "";
@@ -830,6 +866,7 @@ function stopPlayback(reason) {
   state.playRevision = (state.playRevision||0)+1;
   $("play").innerHTML = svg("play");
   $("play").setAttribute("aria-label", "Play real epochs");
+  if (peaks.active()) peaks.sync();
   if (state.repeatFocus) {
     repeats.sync(native.current());
     measurements.refresh();
@@ -840,7 +877,7 @@ function stopPlayback(reason) {
 function play() {
   surveys.pause();
   if (state.playing) return stopPlayback("by you");
-  const focus=state.repeatFocus;
+  const focus=state.repeatFocus || peaks.active();
   const eps = focus ? focus.rows.map(m=>({id:m.obs_id,mjd:m.mjd,observations:[m]})) : epochs();
   if (eps.length < 2) return;
   state.playing = true;
@@ -853,7 +890,8 @@ function play() {
   if (i < 0 || i === end) i = direction === 1 ? 0 : eps.length - 1;
   const step = async () => {
     if (!state.playing || revision!==state.playRevision) return;
-    if (focus) repeats.locate(i); else setEpoch(i);
+    if (focus && focus===peaks.active()) peaks.locate(i);
+    else if (focus) repeats.locate(i); else setEpoch(i);
     if (i === end) return stopPlayback("end of the recorded epochs");
     const next = i + direction;
     native.preload(eps[next]);
@@ -1089,6 +1127,9 @@ function renderDive() {
   $("dive-subject").textContent = doc?.target?.name || doc?.run_id || "";
   const flags = reviewFindings(doc);
   const bands = repeatFindings(doc);
+  const entry=doc?.run_id && doc.replay ? stack([action("Trace peaks on sky","peak-open",doc.run_id)]) : peakEntry(state);
+  $("dive-peaks").hidden=!entry;
+  $("dive-peaks").innerHTML=entry;
   $("repeat-reviews").hidden=!bands.length;
   const bandRows=bands.map(flag=>{
     const key=JSON.stringify([noteRecord(),"repeat",flag.band]);
@@ -1428,11 +1469,11 @@ function renderLibrary() {
   const current = state.doc?.target?.target_id || state.record?.id;
   let entries;
   if (state.library === "constellations") entries = state.groups.map(g => [g.id, g.name, `${g.id} · IAU sky region`, "constellation"]);
-  else if (state.library === "runs") entries = state.runs.map(r => {
-    const position = r.region?.length === 3 && r.region.every(finite) ? `${number(r.region[0], 5)}°, ${number(r.region[1], 5)}° · r ${number(r.region[2], 4)}°` : "";
-    return [r.run_id, position || r.run_id, [label(r.data_origin), `${r.n_candidates ?? 0} candidates`,
-      r.n_controls ? `${r.n_controls} controls` : "", position ? r.run_id : ""].filter(Boolean).join(" · "), "run"];
-  });
+  else if (state.library === "runs") {
+    $("library").setAttribute("aria-busy","false");
+    $("library").innerHTML=savedFieldList(state,$("library-filter").value);
+    return;
+  }
   else entries = state.targets.map(t => [t.target_id, t.name, [t.target_id, t.catalogue_id, t.saved?.data_origin,
     t.record_error || (t.saved ? label(t.saved.status?.test_status) : t.attempt_available ? "Attempt recorded" : "No saved result")].filter(Boolean).join(" · "), "target"]);
   $("library").setAttribute("aria-busy", "false");
@@ -1475,6 +1516,7 @@ function renderVisuals() {
   state.frameIds = [...frameIds()];
   native.sync();
   repeats.sync(native.current());
+  peaks.sync();
   drawMap();
   renderStrip();
   renderRibbon();
@@ -1510,6 +1552,7 @@ function setTab(tab) {
 
 function openPanel(panel) {
   const ws = document.querySelector(".workspace");
+  if (panel!=="none" && peaks.active()) { peaks.close(); syncUrl(false); }
   if (panel!=="none" && tracer.active()) tracer.stop(true);
   if (panel!=="none" && state.repeatFocus) repeats.close();
   ws.dataset.panel = panel;
@@ -1571,11 +1614,38 @@ function renderJobBadge() {
   $("job-count").textContent = n;
 }
 
+function localJobView(entry) {
+  if (!entry) return empty("Job removed from this browser.");
+  const s=entry.summary, peak=s?.kind==="PINNED_FIELD_SEARCH" && s.result?.kind==="run" &&
+    entry.origin?.version && entry.origin.version===state.doc?.investigation_id;
+  return (peak?stack([action("Trace result on sky","peak-open",s.result.id,"Keep this version and inspect the exact images")]):"")+jobView(entry);
+}
+
+function jobChanged(id) {
+  renderJobBadge();
+  const job=jobs.jobs.get(id);
+  if (job?.summary?.result?.kind==="run" && !state.runs.some(r=>r.run_id===job.summary.result.id)) {
+    client.get("/runs").then(r=>{
+      state.runs=list(r.runs); renderLibrary();
+      if (job.origin?.version && job.origin.version===state.doc?.investigation_id && !state.loading) {
+        if (state.traceIndex<0 && state.tab==="answer") renderInspector();
+        if (document.querySelector(".workspace").dataset.panel==="deep-dive") renderDive();
+      }
+    }).catch(()=>{});
+  }
+  if (!$("dialog").open) return;
+  if ($("dialog").dataset.kind==="jobs") renderJobsDialog();
+  else if ($("dialog").dataset.kind==="submit") {
+    const active=$("dialog-content").querySelector("[data-job-progress]");
+    if (active?.dataset.jobProgress===id) active.innerHTML=localJobView(job);
+  }
+}
+
 function renderJobsDialog() {
   const tracked = jobs.list();
   dialogContent(dialogTask, `<p class="compact">Jobs are durable on the server; this list reconnects after a reload and never resubmits. Polling every 3 s while preparing, paused while this page is hidden.</p>
     ${state.health && !state.health.worker?.running ? `<p class="notice compact">No worker is running for this server: queued jobs will not progress until one starts (python3 -m heimdall data worker).</p>` : ""}
-    ${tracked.map(jobView).join("") || empty("No jobs tracked in this browser.")}
+    ${tracked.map(localJobView).join("") || empty("No jobs tracked in this browser.")}
     ${details("All jobs recorded on the server", `<div id="server-jobs">${empty("Loading…")}</div>`)}`);
   client.get("/jobs", { params: { limit: 50 } }).then((d) => {
     const el = $("server-jobs");
@@ -1633,14 +1703,22 @@ function regionDialog(category = "field", controls = null) {
 
 async function submit(path, body, labelText, params) {
   const task = openDialog("Request status", empty("Submitting…"), "submit");
+  const origin=path.endsWith("/blind-search")?{version:state.doc?.investigation_id}:null;
   try {
     const data = await client.post(path, body, { params });
     const run = data.run_id || data.run?.run_id, inv = data.investigation_id || data.outcome?.investigation_id, job = data.job?.job_id || data.job_id;
-    if (run && !job) { $("dialog").close(); client.get("/runs").then((r) => { state.runs = list(r.runs); renderLibrary(); }).catch(() => {}); return openRecord("run", run); }
+    if (run && (!job || data.reused || data.readiness==="READY")) {
+      if (task!==dialogTask || !$("dialog").open) return;
+      $("dialog").close();
+      client.get("/runs").then((r) => { state.runs = list(r.runs); renderLibrary(); }).catch(() => {});
+      if (origin && origin.version===state.doc?.investigation_id) return peaks.open(run);
+      return openRecord("run", run);
+    }
     if (inv) { $("dialog").close(); notice(`Identical stored result reused: ${inv}.`); return openRecord("version", inv); }
     if (job) {
-      jobs.track(job, { label: labelText });
-      dialogContent(task, `<p>Queued as a durable job. You can keep working; progress appears under Jobs and survives a reload.</p>${jobView(jobs.jobs.get(job))}`);
+      jobs.track(job, { label: labelText,origin });
+      dialogContent(task, `<p>Queued as a durable job. Keep working and reopen Jobs to see progress after a reload.</p>
+        <div data-job-progress="${h(job)}">${localJobView(jobs.jobs.get(job))}</div>`);
       return;
     }
     dialogContent(task, para(data.message || data.note || label(data.readiness || data.state)));
@@ -1760,6 +1838,10 @@ function omniResults(text) {
   const pos = parseCoordinates(text);
   if (!pos.error) out.push({ kind: "position", id: `${pos.ra},${pos.dec}`, label: `Go to RA ${pos.ra.toFixed(5)}, Dec ${pos.dec.toFixed(5)}` });
   for (const tg of state.targets) if (directoryMatch(t, tg.name, tg.target_id, tg.catalogue_id)) out.push({ kind: "target", id: tg.target_id, label: `${tg.name} (${tg.target_id})` });
+  if (t.length>=2) for (const s of savedStudies(state)) {
+    if (id?.id===s.id || !directoryMatch(t,s.id,s.name,s.position)) continue;
+    out.push({kind:"version",id:s.id,label:`${s.origin==="REAL"?"":"Simulation · "}${s.name} · ${s.summary}`});
+  }
   for (const g of state.groups) if (directoryMatch(t, g.id, g.name)) out.push({ kind: "constellation", id: g.id, label: `${g.name} · IAU constellation` });
   for (const r of state.runs) if (r.run_id.toLowerCase().includes(t)) out.push({ kind: "run", id: r.run_id, label: `Saved field ${r.run_id}` });
   if (!id && pos.error && t.length >= 2) out.push({ kind: "resolve", id: text.trim(), label: `Resolve “${text.trim()}” with CDS Sesame (sends this name to CDS)${state.health?.offline ? " · unavailable offline" : ""}` });
@@ -1848,6 +1930,18 @@ async function inspectCheck(id) {
   }
 }
 
+async function traceStudy(id) {
+  const run=state.runs.find(r=>r.run_id===id);
+  if (!run?.replay?.version) return;
+  const version=run.replay.version;
+  if (state.doc?.investigation_id!==version) {
+    const next=state.gen+1;
+    await openRecord("version",version);
+    if (state.gen!==next || state.doc?.investigation_id!==version || state.error) return;
+  }
+  return peaks.open(id);
+}
+
 function runAction(el) {
   const { action: kind, id } = el.dataset;
   const close = () => { if ($("dialog").open) $("dialog").close(); };
@@ -1855,6 +1949,12 @@ function runAction(el) {
     case "constellation": return openRecord("constellation", id);
     case "target": close(); return openRecord("target", id);
     case "version": close(); return openRecord("version", id);
+    case "peak-preview": return peaks.prepare(id||null);
+    case "peak-open": return peaks.open(id);
+    case "study-peaks": return traceStudy(id);
+    case "peak-start": return peaks.start(id);
+    case "peak-solar": return peaks.solar(id);
+    case "peak-solar-confirm": return peaks.solar(id,true);
     case "recheck": return recheckSaved(id, el);
     case "compare-parent": {
       const b = state.doc?.investigation_id;
@@ -1927,7 +2027,7 @@ function runAction(el) {
     case "export": return exportReport(id);
     case "export-run": if (state.doc?.run_id) download(JSON.stringify(state.doc, null, 2), `${state.doc.run_id}.json`, "application/json"); return;
     case "clear-filters": state.filters = {}; $("mjd-error").textContent = $("wave-error").textContent = ""; syncUrl(true); return render();
-    case "clear-selection": repeats.close(); state.selection = null; state.region = null; state.trace = []; state.traceIndex = -1; syncUrl(true); return render();
+    case "clear-selection": peaks.close(); repeats.close(); state.selection = null; state.region = null; state.trace = []; state.traceIndex = -1; syncUrl(true); return render();
     case "clear-region": state.region = null; return render();
     case "select-visible": return selectVisible();
     case "region-dialog": return regionDialog("coverage");
@@ -2186,6 +2286,8 @@ function bind() {
     else {
       const tray = document.querySelector("[data-tray][aria-expanded=true]");
       if (tray) { openTray(null); tray.focus(); }
+      else if (state.playing) stopPlayback("by you");
+      else if (peaks.active()) {peaks.close(); syncUrl(false); renderVisuals(); $("sky").focus();}
       else if (state.repeatFocus) { repeats.close(); renderVisuals(); $("sky").focus(); }
       else if (document.querySelector(".workspace").dataset.panel !== "none") closePanel();
     }

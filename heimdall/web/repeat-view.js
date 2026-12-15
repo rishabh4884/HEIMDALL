@@ -1,6 +1,7 @@
 // All estimates come from the saved analysis. Display filters never refit a band.
 import { action, details, empty, facts, finite, h, label, list, number, para, stack, table } from "./records.js";
 import { formatEpoch } from "./timeline.js";
+import { availableRuns } from "./peak-view.js";
 
 const names = {
   CHECK_PIXELS:"Sensitive to a detector pixel",
@@ -63,6 +64,7 @@ export function repeatChooser(state,model) {
   const b=model.band;
   const bands=bandsOf(state.doc);
   if (!b) return "";
+  const peakRun=availableRuns(state,b.band_id)[0];
   const summary= model.mean ?
     `<div class="repeat-mean"><strong>${number(model.mean.flux_ujy)} ± ${number(model.mean.sigma_ujy)} µJy</strong><span>S/N ${number(model.mean.snr)}</span>
       ${finite(model.mean.conditional_limit_ujy)?`<span>3σ bound ${number(model.mean.conditional_limit_ujy)} µJy</span>`:""}</div>` : "";
@@ -70,6 +72,8 @@ export function repeatChooser(state,model) {
     [model.mean?.pixel_stress?.coverage==="COMPLETE" ?
        button("repeat-pixel",b.band_id,"Trace pixel","Show the effect of each pixel on the sky"):"",
      button("repeat-play",b.band_id,state.playing && state.repeatFocus?"Pause":"Play matched visits"),
+     peakRun ? button("peak-open",peakRun.run_id,"Show peaks","Trace the blind search of these exact images") : "",
+     state.doc.products?.length ? button("peak-preview",b.band_id,peakRun?"Peak settings":"Find peaks","Check these saved exposures without giving the detector a target position"):"",
      button("repeat-pair",b.band_id,"Compare pair",`Closest wavelengths · ${number(b.pair?.baseline_days,2)} days apart`),
      model.mean?.matched_sky?.n?button("repeat-map",b.band_id,"Show sky checks"):""].join("");
   return `<section class="repeat-overview"><label class="repeat-select">Matched band

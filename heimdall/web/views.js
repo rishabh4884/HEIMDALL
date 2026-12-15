@@ -9,6 +9,7 @@ import { motionView } from "./motion-view.js";
 import { localFitView, predictionDetails } from "./fit-review.js";
 import { sceneIndex } from "./scene-view.js";
 import { repeatSummary } from "./repeat-view.js";
+import { peakEntry, peakRunSummary } from "./peak-view.js";
 
 const OUTCOME_TEXT = {
   LIMITED_BY_DATA: "Limited by data: the available observations cannot support this test. This is a complete outcome, not \"nothing found\".",
@@ -82,7 +83,8 @@ export function answerPage(state) {
       ${para(reading?.scope)}
       ${list(reading?.available).length ? stack(reading.available.map(item => action(item.title,"chart",item.chart,item.detail))) : ""}</section>
     ${repeatSummary(doc)}
-    ${recheckView(doc, state.versions, true)}
+    ${peakEntry(state)}
+    <div class="recheck-actions">${recheckView(doc, state.versions, true)}</div>
     ${nextChecks(state)}
     ${sceneIndex(doc)}
     ${doc.target?.category === "VARIABLE_STAR" ? "" : motionView(doc)}
@@ -108,6 +110,7 @@ function runAnswer(state) {
   const doc = state.doc;
   const candidates = list(doc.candidates);
   return `${doc.data_origin === "SYNTHETIC" ? `<p class="synthetic-flag">SYNTHETIC · NOT REAL DATA</p>` : ""}
+    ${peakRunSummary(doc)}
     <section class="quick-answer"><h3>Field result</h3><p>${candidates.length} candidate${candidates.length === 1 ? "" : "s"} for review from ${list(doc.observations).length} observation records. ${candidates.length ? "Start with the highest-ranked candidate and inspect its contributing images. Rank measures review priority, not discovery probability." : "Check which images were usable and how faint a source the search could recover before interpreting this result."}</p></section>
     ${statusChips(doc)}
     ${controlLink(doc)}

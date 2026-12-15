@@ -2,6 +2,15 @@
 
 A fit at a predicted location asks how much light the image allows there. A blind search asks where the detector would have reported a peak if the prediction had never been supplied. The two procedures share the same images and some of the same instrumental errors. They provide a consistency check, never a second independent observation.
 
+## In the workbench
+
+1. Open **Investigation** or **Deep Dive** on a saved image study and choose **Search saved images**. To restrict the comparison, open **Measurements → Repeated bands**, select the passband, then choose **Find peaks**. The preview verifies the files without launching a job. **Include field controls** adds injection and inverted-image tests.
+2. Start the search. It runs on the worker. **Jobs** reconnects after reload and can open the result on the same images. **Objects → Saved fields** groups the immutable study with all its blind searches. Choose the name for the original measurements, **Trace on sky** for the full search, or expand the search count for the individual run IDs. A band-only result carries its band ID.
+3. A dashed circle surrounds the expected position. A filled marker indicates an accepted peak. A cross marks a rejected fit. Use the slider, arrows or **Play** to step through real exposures. The date, detector, wavelength, grade, separation and relevant quality cut follow the active image. Esc pauses playback and a second Esc leaves the overlay. **Inspect** opens the exposure record.
+4. **Offsets** widens the map. Select a nearby path on the sky or its paired bars in **Table**. The bars compare the fractions of shared epochs with peaks. The readout identifies the offset and the two denominators. **Centre** returns to the prediction.
+5. **Table** opens a separate resizable browser window with the timeline, individual fits and offset comparison. A blocked pop-up opens the same data in the workbench. Selecting a row updates the map. Row filters never recalculate the experiment. The exposure detail shows both peak and fitted S/N, angular offsets, signed flux and uncertainty, masks, controls and the underlying record. Expand the recovery summary for the Wilson intervals and negative-image counts.
+6. Use **Repeated bands**, **Test recovery**, **Survey history** or **Follow-up tests** as offered by the evidence. Inspect each test's coverage and assumptions. **JSON** exports the compact map. **Copy link** includes the run, original version, camera, selected image and offset. The same saved files are required on the receiving server.
+
 ## Repeating the experiment
 
 Use an immutable investigation ID from the target history. Replace the example ID with one on your machine.

@@ -111,6 +111,11 @@ export function serialize(view) {
   if (view.axis === 1) p.set("axis", "north");
   if (view.tableView) p.set("table", "1");
   if (view.frame) p.set("frame", view.frame);
+  if (PATTERNS.run.test(view.peaks) && (r?.kind==="version" || r?.kind==="run" && r.id===view.peaks)) {
+    p.set("peaks",view.peaks);
+    if (view.peakWide) p.set("offsets","1");
+    if (Number.isInteger(view.peakOffset) && view.peakOffset>=0 && view.peakOffset<24) p.set("offset",String(view.peakOffset));
+  }
   if (r?.kind === "version" && PATTERNS.review.test(view.review)) {
     p.set("review", view.review);
     if (view.selection?.kind === "observation" && view.control && /^[\w.-]{1,64}$/.test(view.control)) p.set("star", view.control);
@@ -185,6 +190,17 @@ export function parse(search) {
   }
   if (p.has("tab")) {
     if (TABS.includes(p.get("tab"))) out.tab = p.get("tab"); else bad("The tab", p.get("tab"));
+  }
+  if (p.has("peaks")) {
+    const id=p.get("peaks");
+    if (PATTERNS.run.test(id) && !p.has("review") && (out.record?.kind==="version" || out.record?.kind==="run" && out.record.id===id)) {
+      out.peaks=id;
+      out.peakWide=p.get("offsets")==="1";
+      if (p.has("offset")) {
+        if (/^(?:[0-9]|1\d|2[0-3])$/.test(p.get("offset"))) out.peakOffset=Number(p.get("offset"));
+        else bad("The sky offset",p.get("offset"));
+      }
+    } else bad("The saved peak search",id);
   }
   if (p.has("review")) {
     const id = p.get("review");

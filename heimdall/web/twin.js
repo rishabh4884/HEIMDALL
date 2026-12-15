@@ -290,31 +290,50 @@ export class TwinView {
     let drag=null;
     const frameFor=e=>e.target.closest("[data-frame]");
     const divider=(frame,x)=>this.divide(bounds(frame,x,0)[0]);
-    const end=e=>{if (drag?.id===e.pointerId) drag=null;};
+    const stop=()=>{
+      drag?.controller.abort();
+      drag=null;
+    };
+    const move=e=>{
+      if (drag?.id!==e.pointerId) return;
+      if (!(e.buttons&1) && e.type!=="pointerup") return stop();
+      const {i,x,y,cam,frame,wipe}=drag;
+      if (!frame.isConnected || !frame.clientWidth) return stop();
+      if (wipe) return divider(frame,e.clientX);
+      if (cam.zoom>1) {
+        const box=frame.getBoundingClientRect();
+        this.move(i,camera(cam.zoom,cam.x+(e.clientX-x)/box.width,cam.y+(e.clientY-y)/box.height));
+      }
+      this.probe(i,...bounds(frame,e.clientX,e.clientY));
+    };
+    const end=e=>{
+      if (drag?.id!==e.pointerId) return;
+      if (e.type==="pointerup") move(e);
+      stop();
+    };
     root.addEventListener("pointerdown",e=>{
       const frame=frameFor(e);
       if (!frame || e.button!==0 || !e.isPrimary) return;
+      stop();
       const i=Number(frame.dataset.frame);
       const wipe=e.target.closest(".pair-divider");
-      drag={id:e.pointerId,i,frame,wipe,x:e.clientX,y:e.clientY,cam:this.cams[i]};
-      frame.setPointerCapture(e.pointerId);
+      const controller=new AbortController(), options={signal:controller.signal,capture:true};
+      drag={id:e.pointerId,i,frame,wipe,x:e.clientX,y:e.clientY,cam:this.cams[i],controller};
+      // Chromium can release capture while the primary button is still held.
+      // Keep the original coordinate frame through release, even across panes.
+      doc.addEventListener("pointermove",move,options);
+      doc.addEventListener("pointerup",end,options);
+      doc.addEventListener("pointercancel",end,options);
+      doc.defaultView.addEventListener("blur",stop,{signal:controller.signal});
+      try { frame.setPointerCapture(e.pointerId); } catch { /* quick release */ }
       if (wipe) {e.preventDefault();wipe.focus({preventScroll:true});divider(frame,e.clientX);}
       else this.probe(i,...bounds(frame,e.clientX,e.clientY));
     });
     root.addEventListener("pointermove",e=>{
       const frame=frameFor(e);
-      if (!frame || !e.isPrimary) return;
-      if (drag?.id===e.pointerId) {
-        if (drag.wipe) return divider(frame,e.clientX);
-        const {i,x,y,cam}=drag;
-        if (cam.zoom>1) {
-          const box=frame.getBoundingClientRect();
-          this.move(i,camera(cam.zoom,cam.x+(e.clientX-x)/box.width,cam.y+(e.clientY-y)/box.height));
-        }
-      }
-      if (!e.target.closest(".pair-divider")) this.probe(Number(frame.dataset.frame),...bounds(frame,e.clientX,e.clientY));
+      if (drag || !frame || !e.isPrimary || e.buttons || e.target.closest(".pair-divider")) return;
+      this.probe(Number(frame.dataset.frame),...bounds(frame,e.clientX,e.clientY));
     });
-    for (const name of ["pointerup","pointercancel","lostpointercapture"]) root.addEventListener(name,end);
     root.addEventListener("wheel",e=>{
       const frame=frameFor(e);
       if (!frame || e.ctrlKey || e.metaKey || !e.deltaY) return;

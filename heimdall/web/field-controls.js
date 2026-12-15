@@ -78,6 +78,28 @@ function exposureControls(m, op) {
   })));
 }
 
+// Reuse the same numerical checks in the linked window. The field chart
+// covers all input images, even when the table has a row filter.
+export function recoveryReview(doc,obsId) {
+  if (!doc.validation?.requested) return "";
+  const m=recovery(doc), inv=procedure(doc,"null_detection_inverted")?.metrics;
+  const op=list(inv?.by_threshold).find(t=>t.operating);
+  const b=list(m?.by_observation).find(r=>r.obs_id===obsId);
+  const i=list(op?.by_observation).find(r=>r.obs_id===obsId);
+  const readings=facts([
+    ["This image · injected",b?`${b.injected} of ${b.requested} requested`:null],
+    ["Recovered",b?.injected?`${b.recovered} of ${b.injected}`:null],
+    ["Negative peaks",finite(i?.observed)?`${i.observed} at ${number(op.threshold_sigma)}σ`:null],
+    ["Searchable pixels",i?.searchable_pixels],
+  ]);
+  const explanation=para([b?.reason,...list(i?.reasons)].filter(Boolean).map(label).join(" · "));
+  const summary=placement(m)||"No injection results for this search";
+  const bracket=m?.completeness_crossing?.status;
+  return readings+explanation+details("Full search · "+summary+
+    (bracket && bracket!=="BRACKETED"?" · sensitivity unresolved":""),
+    (m?recoverySection(doc,m):"")+inversionSection(inv,op));
+}
+
 export function fieldControlView(doc) {
   if (!controls(doc).length) return group("Field controls", controlLink(doc));
   const m = recovery(doc);

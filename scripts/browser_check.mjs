@@ -17,6 +17,7 @@ const SCENE = arg("--scene-version", ""); // a pinned investigation with several
 const REPEATS = arg("--repeat-version", ""); // at least two measured repeat bands with matched sky controls
 const PIXELS = arg("--pixel-version", ""); // a band with a threshold-crossing omission and a native grid
 const PEERS = arg("--peer-version", ""); // fitted target with five or more matched stars
+const PEAKS = arg("--peak-version", ""); // saved blind result with a nearby peak, a blank image and shared offsets
 // --job-flow: the full durable-job journey through the UI (submit -> queued without worker -> reload/reconnect -> worker started
 // by this script with the inherited HEIMDALL_* environment -> completion -> result displayed -> a second job cancelled).
 // Only for a disposable state: it queues real jobs and starts a worker for whatever state the environment names.
@@ -358,7 +359,10 @@ try {
     await click('[data-mode="box"]');
     const r = await evaluate(`const c = document.querySelector("#sky").getBoundingClientRect();
       const ev = (t, x, y) => document.querySelector("#sky").dispatchEvent(new PointerEvent(t, {clientX: c.left + x, clientY: c.top + y, bubbles: true, pointerId: 1, button: 0, isPrimary: true}));
-      ev("pointerdown", 20, 20); for (let i = 1; i <= 10; i++) ev("pointermove", 20 + i * (c.width - 40) / 10, 20 + i * (c.height - 60) / 10); ev("pointerup", c.width - 20, c.height - 40); return true;`);
+      ev("pointerdown", 20, 20);
+      ev("lostpointercapture", 20, 20);
+      for (let i = 1; i <= 10; i++) ev("pointermove", 20 + i * (c.width - 40) / 10, 20 + i * (c.height - 60) / 10);
+      ev("pointerup", c.width - 20, c.height - 40); return true;`);
     await waitFor(`document.querySelector(".region-block")`);
     const t = await text("#region-title");
     await evaluate(`document.querySelector("#inspector").scrollIntoView(); return true`);
@@ -430,6 +434,8 @@ try {
     const slider=()=>evaluate('return Number(document.querySelector(".pair-divider").getAttribute("aria-valuenow"))');
     const after=await slider();
     assert(after>55,"divider did not follow the drag");
+    await mouse("mouseMoved",rect.x,0);
+    assert(await slider()===after,"divider remained attached after release");
     await evaluate('document.querySelector(".pair-divider").focus()');
     await press("ArrowLeft");
     assert(await slider()===after-1,"divider did not follow keyboard input");
@@ -625,6 +631,54 @@ try {
     await waitFor(`document.querySelector("[data-series-picker]")?.value === ${JSON.stringify(band)}`);
     await shot("passband-probe");
     return band;
+  });
+  if (PEAKS) await check("blind peaks, time, exposure filters, comparison paths and link restoration",async()=>{
+    const before=posts.length;
+    await go("/");
+    await click("[data-panel=objects]");
+    await click("[data-library=runs]");
+    await waitFor(`[...document.querySelectorAll(".saved-study")].some(s=>s.querySelector('[data-action=version]').dataset.id===${JSON.stringify(PEAKS)})`);
+    await shot("saved-studies");
+    await evaluate(`[...document.querySelectorAll(".saved-study")].find(s=>s.querySelector('[data-action=version]').dataset.id===${JSON.stringify(PEAKS)}).querySelector("[data-action=study-peaks]").click()`);
+    await waitFor('!document.querySelector("#peak-focus").hidden');
+    const main=await evaluate("return location.search;");
+    const id=new URLSearchParams(main).get("peaks");
+    assert(id && new URLSearchParams(main).get("version")===PEAKS,"peak link missing or unpinned");
+    await shot("blind-peak");
+    await evaluate(`const op=window.open.bind(window);window.open=(...a)=>(window.peakChild=op(...a));
+      document.querySelector("#peak-focus [data-peak=table]").click()`,true);
+    await waitFor('window.peakChild?.document.querySelector(".peak-list [aria-current=true]")');
+    await waitFor('window.peakChild.document.styleSheets.length && window.peakChild.document.querySelector(".peak-list").clientHeight>0');
+    assert(await evaluate(`const d=window.peakChild.document, list=d.querySelector(".peak-list"),
+      chosen=list.querySelector("[aria-current=true]"),rect=chosen.getBoundingClientRect();
+      return rect.top>=list.getBoundingClientRect().top-1 && rect.bottom<=list.getBoundingClientRect().bottom+1 &&
+        d.body.scrollWidth<=d.documentElement.clientWidth+1`),"selected exposure offscreen in linked window");
+    const first=await evaluate(`const d=window.peakChild.document;d.querySelector("[data-group=empty]").click();
+      const row=d.querySelector("[data-peak=row]");row.click();return Number(row.dataset.idx);`);
+    await waitFor(`Number(document.querySelector("[data-peak=scrub]").value)===${first}`);
+    await evaluate('window.peakChild.document.querySelector("[data-peak=offset]").click()');
+    await waitFor('new URLSearchParams(location.search).has("offset")');
+    assert(await evaluate('return window.peakChild.document.querySelector("[data-peak=offset][aria-pressed=true] svg rect")!==null'),"selected path not plotted");
+    const query=await evaluate("window.peakChild.close();return location.search;");
+    await go("/"+query);
+    await waitFor('!document.querySelector("#peak-focus").hidden');
+    const restored=new URLSearchParams(await evaluate("return location.search;"));
+    for(const key of ["sel","offset","peaks","offsets"]) assert(restored.get(key)===new URLSearchParams(query).get(key),"lost "+key);
+    await shot("blind-offset");
+    await evaluate('window.open=()=>null;');
+    await click("#peak-focus [data-peak=table]");
+    await waitFor('document.querySelector("dialog[open] .peak-table [data-peak=row]")');
+    await click("dialog [data-group=accepted]");
+    await click("dialog [data-peak=row]");
+    await click("#close-dialog");
+    await click("#peak-focus [data-peak=play]");
+    await waitFor('document.querySelector("#peak-focus [data-peak=play]").textContent==="Pause"');
+    await press("Escape");
+    await waitFor('document.querySelector("#peak-focus [data-peak=play]").textContent==="Play"');
+    await click("#peak-focus [data-peak=close]");
+    assert(!new URLSearchParams(await evaluate("return location.search;")).has("peaks"),"peak overlay link survived dismissal");
+    assert(posts.length===before,"viewing saved peaks submitted a job");
+    return id+" · linked window, inline fallback and playback";
   });
   if (PEERS) await check("star omission shows a fourth reference, preserves the original three and reopens at its Gaia ID",async()=>{
     const before=posts.length;
@@ -1182,8 +1236,8 @@ try {
   });
   if (WRITES) await check("rechecking measurements opens a separate version with its original and visit checks", async () => {
     await go("/?target=NASA-02");
-    await waitFor('document.querySelector("[data-action=recheck],.quick-answer + .stack [data-action=version]")');
-    await click("[data-action=recheck],.quick-answer + .stack [data-action=version]");
+    await waitFor('document.querySelector(".recheck-actions [data-action=recheck],.recheck-actions [data-action=version]")');
+    await click(".recheck-actions [data-action=recheck],.recheck-actions [data-action=version]");
     await waitFor('document.querySelector(".recheck-origin") && document.querySelector(".visit-review")');
     const before = await evaluate('return document.querySelector(".recheck-origin [data-action=version]").dataset.id');
     const pin = new URLSearchParams(await evaluate("return location.search")).get("version");

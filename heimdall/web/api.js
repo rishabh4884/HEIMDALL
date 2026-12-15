@@ -85,7 +85,7 @@ function abortable(promise, signal) {
 }
 
 // Immutable resources: a saved version, run, manifest or report never changes once written.
-export const IMMUTABLE = /^\/(investigations\/tinv:[^/]+(\/(claims|patterns|report))?|runs\/R\d{8}T\d{6}-[0-9a-f]{8}(\/skymap)?|manifests\/man:[0-9a-f]+)$/;
+export const IMMUTABLE = /^\/(investigations\/tinv:[^/]+(\/(claims|patterns|report))?|runs\/R\d{8}T\d{6}-[0-9a-f]{8}(\/(skymap|peak-map))?|manifests\/man:[0-9a-f]+)$/;
 
 export class ApiClient {
   constructor({ base = "/api/v1", fetchImpl = (...a) => fetch(...a), timeoutMs = 15000, cacheSize = 48, online = () => navigator.onLine } = {}) {

@@ -179,19 +179,42 @@ export class SkyMap {
 
   bind() {
     const canvas = this.canvas;
+    const doc=canvas.ownerDocument;
+    let gesture=null;
+    const cancel=id=>{
+      if (id===undefined) this.pointers.clear();
+      else if (!this.pointers.delete(id)) return;
+      this.moved=true;
+      if (this.drag) {this.drag=null;this.requestDraw();}
+      if (!this.pointers.size) {gesture?.abort();gesture=null;}
+    };
     canvas.addEventListener("wheel", (event) => {
       event.preventDefault();
       this.zoom(Math.exp(clamp(event.deltaY / 480, -.6, .6)), ...this.pixel(event));
     }, { passive: false });
     canvas.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
+      if (!gesture) {
+        gesture=new AbortController();
+        const opts={capture:true,signal:gesture.signal};
+        // The browser can release capture during a drag. Keep the original
+        // map gesture until the button is actually released or cancelled.
+        doc.addEventListener("pointermove",e=>{if (this.pointers.has(e.pointerId)) move(e);},opts);
+        doc.addEventListener("pointerup",finish,opts);
+        doc.addEventListener("pointercancel",e=>cancel(e.pointerId),opts);
+        doc.defaultView.addEventListener("blur",()=>cancel(),{signal:gesture.signal});
+      }
       try { canvas.setPointerCapture(event.pointerId); } catch { /* pointer already released (e.g. a cancelled touch) */ }
       this.pointers.set(event.pointerId, this.pixel(event));
+      if (this.pointers.size>1 && this.drag) {this.drag=null;this.requestDraw();}
       if (this.mode !== "pan" && this.pointers.size === 1) this.drag = { start: this.pixel(event), path: [this.pixel(event)] };
       this.moved = this.pointers.size > 1;
       this.tooltip.hidden = true;
     });
     canvas.addEventListener("pointermove", (event) => {
+      if (!this.pointers.has(event.pointerId) && !event.buttons) move(event);
+    });
+    const move=event=>{
       const next = this.pixel(event);
       const prev = this.pointers.get(event.pointerId);
       if (!prev) {
@@ -200,6 +223,7 @@ export class SkyMap {
         if (point) this.tooltip.textContent = point.item.label || point.item.id;
         return;
       }
+      if (event.pointerType && !event.buttons) return cancel(event.pointerId);
       if (this.drag && this.pointers.size === 1) {
         const last = this.drag.path[this.drag.path.length - 1];
         if (Math.hypot(next[0] - last[0], next[1] - last[1]) > 3) this.drag.path.push(next);
@@ -210,7 +234,8 @@ export class SkyMap {
         return;
       }
       const [dx, dy] = [next[0] - prev[0], next[1] - prev[1]];
-      this.moved ||= Math.abs(dx) + Math.abs(dy) > 1;
+      if (!this.moved && Math.abs(dx) + Math.abs(dy) <= 1) return;
+      this.moved = true;
       this.pointers.set(event.pointerId, next);
       const g = this.geometry();
       if (this.pointers.size === 2) {
@@ -221,11 +246,13 @@ export class SkyMap {
       } else if (this.moved && this.mode === "pan") {
         this.pan(dx, dy, g);
       }
-    });
-    canvas.addEventListener("pointerup", (event) => {
+    };
+    const finish=event=>{
+      if (!this.pointers.has(event.pointerId)) return;
       const pixel = this.pixel(event);
       const point = this.hit(...pixel);
       this.pointers.delete(event.pointerId);
+      if (!this.pointers.size) {gesture?.abort();gesture=null;}
       if (this.drag) {
         const drag = this.drag;
         this.drag = null;
@@ -243,13 +270,10 @@ export class SkyMap {
         const coord = this.world(...pixel);
         if (coord && Math.abs(coord[1]) <= 90) this.onPosition?.(coord);
       }
-    });
-    for (const type of ["pointercancel", "lostpointercapture"]) {
-      canvas.addEventListener(type, (event) => this.pointers.delete(event.pointerId));
-    }
+    };
     canvas.addEventListener("pointerleave", () => { this.tooltip.hidden = true; });
     canvas.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && this.drag) { this.drag = null; this.requestDraw(); }
+      if (event.key === "Escape" && this.pointers.size) cancel();
     });
     canvas.addEventListener("dblclick", (event) => this.zoom(.45, ...this.pixel(event)));
     canvas.addEventListener("keydown", (event) => {
@@ -288,6 +312,7 @@ export class SkyMap {
     this.drawPoints(g);
     this.historyLayer?.(this, g);
     this.repeatLayer?.(this, g);
+    this.peakLayer?.(this, g);
     if (this.data.synthetic) this.watermark(g);
     if (this.drag?.path?.length > 1) this.drawDrag();
     ctx.restore();
