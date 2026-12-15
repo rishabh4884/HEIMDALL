@@ -52,6 +52,10 @@ expected positions, bounded epoch-balanced retrieval, forced photometry and regi
 null references, a blind pipeline run on the same exposures, and competing hypotheses with evidence. Method, limits and reproduction: `docs/NASA_TARGETS.md`;
 measured outcomes: `docs/NASA_TARGET_MATRIX.md`; requirements: `docs/REQUIREMENTS_LEDGER.md`; acceptance scenarios: `docs/NASA_ACCEPTANCE.md`.
 
+## Checking the images
+
+Inspect [native pixel fits](docs/IMAGE_CHECKS.md), [matched visits](docs/REPEATED_BANDS.md) and [registered image differences](docs/IMAGE_COMPARISON.md). A [blind search of saved images](docs/BLIND_SEARCH.md) tests which peaks the detector found before looking at the predicted position. Run it across the saved exposures or limit it to one repeated band.
+
 ## Other survey observations
 
 Open **Measurements → Wavelength by visit** to see which wavelengths overlap in time. In **Flux over time** choose a single passband to see its repeated visits and [matched-star check](docs/NASA_TARGETS.md#how-the-field-check-works). Open triangles show upper limits and hollow circles show excluded readings. Move over a plot or focus a point and press the arrow keys to read exact values. Select the readout to open its observation. The linked measurements window shares the selected band and observation.

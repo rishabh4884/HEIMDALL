@@ -297,6 +297,8 @@ class Engine:
             self._ds.handlers[prepare.KIND_TARGET] = prepare.make_handler(settings=self.settings, config=self.config, registry=self.validation, store=self.store)
             from . import fieldruns
             self._ds.handlers[fieldruns.KIND_FIELD] = fieldruns.make_handler(self)
+            from .targets import blind_replay
+            self._ds.handlers[blind_replay.KIND] = blind_replay.make_handler(self)
         return self._ds
 
     def investigation_status(self, job_id: str) -> dict:
@@ -349,7 +351,11 @@ class Engine:
         request = InvestigationRequest.from_dict(original["request"])
         engine = Engine(self.settings, EngineConfig.from_dict(original["config"]), self.adapters)
         # the original access path (archive adapter with its own cache-first replay), so the observation selection and hash are comparable
-        rerun, run_dir = engine.investigate(request, live=not original.get("input_manifest"))  # same access path as the original run
+        if original.get("replay"):
+            from .targets.blind_replay import repeat
+            rerun, run_dir = repeat(engine, original)
+        else:
+            rerun, run_dir = engine.investigate(request, live=not original.get("input_manifest"))  # same access path as the original run
         return {"original_run": original["run_id"], "rerun": rerun["run_id"], "rerun_dir": str(run_dir) if run_dir else None,
                 "original_hash": original["results_hash"], "rerun_hash": rerun["results_hash"],
                 "identical": original["results_hash"] == rerun["results_hash"],
@@ -360,7 +366,11 @@ class Engine:
         original = self.load(ref)
         request = InvestigationRequest.from_dict({**original["request"], "run_validation": True})
         engine = Engine(self.settings, EngineConfig.from_dict(original["config"]), self.adapters)
-        result, run_dir = engine.investigate(request, live=not original.get("input_manifest"))  # same access path as the stored run
+        if original.get("replay"):
+            from .targets.blind_replay import repeat
+            result, run_dir = repeat(engine, original, validate=True)
+        else:
+            result, run_dir = engine.investigate(request, live=not original.get("input_manifest"))  # same access path as the stored run
         return {"run_id": result["run_id"], "run_dir": str(run_dir) if run_dir else None,
                 "validation": result["validation"], "summary": summarize(result)}
 

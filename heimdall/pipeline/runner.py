@@ -114,12 +114,13 @@ def _now() -> str:
 
 class InvestigationPipeline:
     def __init__(self, source: DataSource, config: EngineConfig, settings: Settings,
-                 registry: validation.ValidationRegistry | None = None, progress=None) -> None:
+                 registry: validation.ValidationRegistry | None = None, progress=None, *, capture_search=False) -> None:
         self.source = source
         self.config = config
         self.settings = settings
         self.registry = registry or validation.ValidationRegistry(None)
         self.progress = progress
+        self.search_images = {} if capture_search else None
         self.events: list[dict] = []
         self.stages: list[dict] = []
         self._t0: dict[str, float] = {}
@@ -161,6 +162,8 @@ class InvestigationPipeline:
     # -- main ------------------------------------------------------------------
 
     def run(self, req: InvestigationRequest) -> dict:
+        if self.search_images is not None:
+            self.search_images.clear()
         cfg = self.config
         started = datetime.now(UTC)
         run_id = "R" + started.strftime("%Y%m%dT%H%M%S") + "-" + canonical_hash([req.to_dict(), cfg.hash, _now()])[7:15]
@@ -349,7 +352,13 @@ class InvestigationPipeline:
                 continue
             try:
                 an = prepare(img, cfg)
-                run = detect(an, cfg)
+                if self.search_images is None:
+                    run = detect(an, cfg)
+                else:
+                    recorded = []
+                    run = detect(an, cfg, record_search=recorded.append)
+                    if recorded:
+                        self.search_images[obs_id] = (img, recorded[0])
             except (ValueError, np.linalg.LinAlgError, FloatingPointError) as exc:
                 info = ErrorInfo(code=ErrorCode.ANALYSIS_STAGE_FAILED, message=f"detection failed: {exc}")
                 failed.append(FailedItem(ref=obs_id, error=info))
@@ -946,7 +955,13 @@ class RunStore:
         (run_dir / "config.json").write_text(json.dumps(result["config"], indent=1, sort_keys=True), encoding="utf-8")
         if skymap is not None:
             (run_dir / "skymap.json").write_text(json.dumps(skymap, indent=1, sort_keys=True, allow_nan=False), encoding="utf-8")
-        (run_dir / "manifest.json").write_text(json.dumps(self.manifest(result), indent=1, sort_keys=True), encoding="utf-8")
+        manifest = self.manifest(result)
+        # Opening the library must not parse every full field analysis. Invalidate
+        # this display index if the saved report is edited or replaced.
+        stat = (run_dir / "investigation.json").stat()
+        manifest["listing"] = self._listing(result)
+        manifest["file_stamp"] = [stat.st_size, stat.st_mtime_ns]
+        (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
         return run_dir
 
     @staticmethod
@@ -958,6 +973,7 @@ class RunStore:
             "schema": "heimdall.manifest/1.0", "run_id": result.get("run_id"), "data_origin": result.get("data_origin"),
             "software_version": (result.get("provenance") or {}).get("software_version"), "config_hash": result.get("config_hash"),
             "results_hash": result.get("results_hash"), "request": result.get("request"),
+            **({"replay": result["replay"]["request"]} if "replay" in result else {}),
             "inputs": [{"obs_id": o["obs_id"], "access_reference": o.get("product_access_reference"),
                         "sha256": o.get("product_checksum"), "retrieval_origin": o.get("retrieval_origin"),
                         "release": (o.get("meta") or {}).get("release"), "pipeline_version": (o.get("meta") or {}).get("pipeline_version"),
@@ -982,15 +998,32 @@ class RunStore:
     def load(self, ref: str | Path) -> dict:
         return json.loads((self.resolve(ref) / "investigation.json").read_text(encoding="utf-8"))
 
+    @staticmethod
+    def _listing(data: dict) -> dict:
+        row = {"run_id": data.get("run_id"), "created_at": data.get("created_at"), "data_origin": data.get("data_origin"),
+               "n_controls": len((data.get("validation") or {}).get("runs") or []),
+               "region": [(data.get("request") or {}).get(k) for k in ("ra_deg", "dec_deg", "radius_deg")],
+               "status": data.get("status"), "n_candidates": len(data.get("candidates", []))}
+        if data.get("replay"):
+            row["replay"] = data["replay"]["request"]
+        return row
+
     def list(self) -> list[dict]:
         out = []
         for path in sorted(self.root.glob("*/investigation.json")):
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                stat = path.stat()
+                manifest = json.loads(path.with_name("manifest.json").read_text(encoding="utf-8"))
+                if (isinstance(manifest, dict) and isinstance(manifest.get("listing"), dict)
+                        and manifest.get("file_stamp") == [stat.st_size, stat.st_mtime_ns]
+                        and manifest["listing"].get("run_id") == path.parent.name):
+                    out.append(manifest["listing"] | {"path": str(path.parent)})
+                    continue
             except (OSError, ValueError):
+                pass
+            try:
+                row = self._listing(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 continue
-            out.append({"run_id": data.get("run_id"), "created_at": data.get("created_at"), "data_origin": data.get("data_origin"),
-                        "n_controls": len((data.get("validation") or {}).get("runs") or []),
-                        "region": [(data.get("request") or {}).get(k) for k in ("ra_deg", "dec_deg", "radius_deg")],
-                        "status": data.get("status"), "n_candidates": len(data.get("candidates", [])), "path": str(path.parent)})
+            out.append(row | {"path": str(path.parent)})
         return out

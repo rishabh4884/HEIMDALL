@@ -78,6 +78,7 @@ def scientific_core(result: dict) -> dict:
 
     return {
         "config_hash": result.get("config_hash"),
+        **({"replay": result["replay"]} if "replay" in result else {}),
         "inputs": sorted((o.get("obs_id"), o.get("product_checksum")) for o in result.get("observations", [])),
         "detections": result.get("detections"),
         "sources": [{k: v for k, v in s.items() if k != "forced"} for s in result.get("sources", [])],

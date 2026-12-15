@@ -147,8 +147,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--source-id", help="exact Gaia DR3 identifier in the returned field")
     s.add_argument("--json", action="store_true", help="include catalogue provenance, flags, visits, power spectrum and screening tests")
     s = sub.add_parser("target", help="named (NASA-01..05) or coordinate-addressable target investigations")
-    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "claims", "followup", "followup-run", "report"])
-    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. For recheck, use a saved tinv: version.")
+    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "search-images", "claims", "followup", "followup-run", "report"])
+    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. For recheck or search-images, use a saved tinv: version.")
+    s.add_argument("--band-id", help="search-images: restrict the blind search to one saved repeated band")
+    s.add_argument("--validate", action="store_true", help="search-images: include injection recovery and inverted image controls")
     s.add_argument("--ra", type=float)
     s.add_argument("--dec", type=float)
     s.add_argument("--category", default="MOVING_OBJECT", choices=["MOVING_OBJECT", "VARIABLE_STAR"], help="for --ra/--dec targets")
@@ -166,7 +168,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--no-context", action="store_true")
     s.add_argument("--write", type=Path, help="matrix: write markdown here")
     s.add_argument("--reason", help="reevaluate: why the saved verdict is re-evaluated (recorded in the new version)")
-    s.add_argument("--dry-run", action="store_true", help="reevaluate or recheck without writing")
+    s.add_argument("--dry-run", action="store_true", help="preview reevaluate, recheck or search-images without running or saving an investigation")
     s.add_argument("--json", action="store_true")
     s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("data", help="SPHEREx data service: inventory, jobs, worker, prefetch, sync, freshness, retention")
@@ -559,6 +561,18 @@ def _target(engine, args) -> int:
         return 0
     if args.action == "show":
         _print(engine.target_result(args.target), True)
+        return 0
+    if args.action == "search-images":
+        from .targets import blind_replay
+        plan = blind_replay.preview(engine, args.target, args.band_id, args.validate)
+        if args.dry_run:
+            _print(plan, True)
+            return 0
+        record, _ = blind_replay.execute(engine, plan["request"])
+        comparison = record["replay"]["comparison"]
+        _print(record if args.json else {"run_id": record["run_id"], "request": plan["request"],
+               "status": record["status"], "comparison": {k: v for k, v in comparison.items() if k not in ("rows", "controls")},
+               "controls": {k: v for k, v in comparison["controls"].items() if k != "offsets"}}, True)
         return 0
     if args.action == "recheck":
         from .targets.recheck import recheck_measurements

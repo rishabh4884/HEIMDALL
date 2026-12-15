@@ -351,7 +351,7 @@ def _parabola_offset(sm: float, s0: float, sp: float) -> float:
 
 
 def detect(an: ImageAnalysis, config: EngineConfig, *, threshold_sigma: float | None = None,
-           invert: bool = False) -> DetectionRun:
+           invert: bool = False, record_search=None) -> DetectionRun:
     img = an.image
     p = config.detection
     thr = p.threshold_sigma if threshold_sigma is None else float(threshold_sigma)
@@ -374,6 +374,10 @@ def detect(an: ImageAnalysis, config: EngineConfig, *, threshold_sigma: float | 
     if ny_a > 2 * m and nx_a > 2 * m:
         interior[m:ny_a - m, m:nx_a - m] = True
     searchable = interior & ~an.bad & ok
+    if record_search is not None:
+        # Preserve the exact tested mask for a subsequent position comparison.
+        # Never expose or mutate the array driving the search.
+        record_search(searchable.copy())
     n_searchable = int(np.count_nonzero(searchable))
     if not n_searchable:
         return DetectionRun(status="INSUFFICIENT_INPUTS", reasons=["NO_SEARCHABLE_PIXELS"], accepted=[], rejected=[],

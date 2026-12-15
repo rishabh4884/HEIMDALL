@@ -1,0 +1,49 @@
+# Finding peaks independently of a target fit
+
+A fit at a predicted location asks how much light the image allows there. A blind search asks where the detector would have reported a peak if the prediction had never been supplied. The two procedures share the same images and some of the same instrumental errors. They provide a consistency check, never a second independent observation.
+
+## Repeating the experiment
+
+Use an immutable investigation ID from the target history. Replace the example ID with one on your machine.
+
+```sh
+python3 -m heimdall target search-images tinv:COORD-150.10000+2.20000:ae6f8759 --dry-run
+python3 -m heimdall target search-images tinv:COORD-150.10000+2.20000:ae6f8759 --band-id RPT:D1:001 --validate
+```
+
+- The default uses every successfully saved product. A band ID restricts the search to the exposures in that saved repeated band. Membership already depends on the earlier analysis. The cutout and its central area are selected in advance, so this is not a survey of randomly sampled sky.
+- The preview checks bytes locally. It lists missing or changed products, missing calibration records and any matching search already saved. A detector with no separate calibration record may still have a profile embedded in the FITS file. Read the recorded profile source per image.
+- Execution verifies the original files and any recorded calibration checksums in a private staging area. It checks exposure IDs and detector numbers against the FITS headers and rejects synthetic/real origin conflicts. A missing image aborts the request. The pipeline can exclude a verified image for scientific reasons. Those exclusions remain visible.
+- The pipeline sees the field, images, calibration and available cached context. It never receives the predicted track, forced fluxes or target identity. Only after extraction, association, controls and ranking do we compare peaks to positions.
+- Use `--validate` for the blind pipeline's field controls, including artificial-source recovery and inverted images. The experiment may have too few eligible positions for a useful completeness estimate. Add `--json` to retain all measurements and rejection records.
+- Each execution saves a separate run. The parent, its latest pointer, and its verdict stay intact. Use `python3 -m heimdall reproduce RUN_ID` for a fresh comparison of scientific results. Keep the parent, image cache, calibration files and catalogue cache together. Catalogue updates can affect context and ranking.
+
+The workbench uses `POST /api/v1/investigations/{version}/blind-search`. Set `preview` to true for verification only. Optional inputs are `band_id` and `run_validation`. Send the returned `request.source_hash` as `source_hash` on submission to reject changed selections. The server returns a saved run or a durable job. Poll `GET /api/v1/jobs/{job_id}` for progress and use `GET /api/v1/runs/{run_id}` for the complete record. The job works offline with a running worker. Inputs cannot name a file, set the threshold or override the track.
+
+## Reading a coincidence
+
+The centre pixel must be in the exact search mask, the parent position measured and free of a saturation warning. The search radius is one local pixel plus three times the square root of the largest eigenvalue of the predicted position covariance in arcseconds squared. We omit unusable covariance and radii above 2.5 pixels or 28 arcseconds. This is a geometric gate, not a calibrated probability.
+
+| Result | Interpretation | Next check |
+|---|---|---|
+| Nearby peak | One accepted peak inside the gate | Inspect the separation, fit quality and possible neighbours |
+| Multiple | More than one accepted peak | Check the image and source associations separately |
+| Rejected only | Peaks exist but failed the detector's quality rules | Inspect the flags before using their positions |
+| No peak | The detector accepted none there | Review the signed flux, sensitivity and repeated visits |
+| Excluded | The prediction could not be fairly tested | Inspect coverage, mask, saturation or position uncertainty |
+
+A ring of 24 displaced paths follows the expected position at 112 arcseconds. Each path uses only the same images on which both centres are searchable and the local wavelength estimates meet the pipeline's passband tolerance with a common calibration type. For each path, count epochs containing an accepted peak on each side. Only comparisons spanning at least two shared epochs enter the repeated count. Multiple frames in the same epoch count once. The image sets may differ by offset. Source clustering, overlapping stamps, correlated noise and real sky objects invalidate an independent-trials interpretation. A tie at zero is uninformative.
+
+## Real field exercise
+
+The first pass used 384 archived SPHEREx images over five named directions, three other coordinates and eight independently drawn directions from the [held-out field evaluation](ML_DECISION.md). It tested 321 centre positions, excluding 62 with saturation risk and one masked or edge position. There were 62 images with an accepted nearby peak across 16 of 135 searchable field epochs. One more image contained only a rejected peak. These are counts for this particular selection. There are no truth labels for a sensitivity or false-alarm estimate. Cached Gaia context was available in all 16 fields. Some Solar System checks lacked cached replies.
+
+| Direction | Accepted / searchable images | Epochs with peaks / tested | Interpretation |
+|---|---:|---:|---|
+| Epsilon Indi B | 41 / 42 | 9 / 9 | Six more images at saturation risk. One nearby fit failed the masked-fraction cut |
+| WISE 0855 | 18 / 45 | 5 / 5 | Three at saturation risk. One of 24 offset paths reached its matched epoch count |
+| 150.1°, +2.2° | 3 / 47 | 2 / 6 | Peaks at 1.1762, 1.1121 and 1.0455 µm |
+| Ten remaining coordinate fields | 0 / 187 | 0 / 115 | No accepted nearby peaks in this sample |
+| Three other named directions | 0 / 0 | 0 / 0 | All 48 positions excluded for saturation risk |
+
+A separate check on the 0.8105 µm group at 150.1°, +2.2° found no accepted peak at either visit. Of 40 requested artificial sources only five could be placed using the isolation rules and three were recovered. There is no 90% completeness threshold. The three peaks elsewhere in wavelength cannot stand in for detections in this band. None of these searches changes the parent measurement or its single-pixel sensitivity warning.

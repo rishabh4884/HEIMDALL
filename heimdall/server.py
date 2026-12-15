@@ -26,6 +26,7 @@ Endpoints (prefix ``/api/v1``):
   GET  /targets/{target_id}/claims     auditable claims of the latest usable result (heimdall.claims/1.0); also /investigations/{id}/claims
   GET  /investigations/{investigation_id}   an immutable saved investigation version
   POST /investigations/{investigation_id}/recheck  {}    reanalyse the frozen measurements into a separate version
+  POST /investigations/{investigation_id}/blind-search  {preview?,band_id?,run_validation?,source_hash?}  verify or search local images
   GET  /coverage?ra&dec&radius[&detectors][&offset][&limit]   observations from the local index, or an INDEX job
   POST /investigations                 {"target_id": "NASA-01"} or {"ra":..,"dec":..,"category":..}, optional "options"
                                        -> 200 completed result, or 202 data_status with a job id (reconnect with GET /jobs/{id})
@@ -355,6 +356,18 @@ class Api:
                 if fmt not in ("json", "md"):
                     raise ApiError(400, "INPUT_INVALID", "format must be json or md")
                 return 200, rep if fmt == "json" else {"markdown": render_markdown(rep)}
+        if route == ("POST", "investigations") and len(p) == 3 and p[2] == "blind-search":
+            from .targets import blind_replay
+            if (not RE_INV.fullmatch(p[1]) or query or not isinstance(body, dict)
+                    or set(body) - {"preview", "band_id", "run_validation", "source_hash"}
+                    or not isinstance(body.get("preview", False), bool)
+                    or ("source_hash" in body and (not isinstance(body["source_hash"], str) or body.get("preview")))):
+                raise ApiError(400, "INPUT_INVALID", "Select a saved version, an optional repeated band and optional search controls.")
+            args = self.engine, p[1], body.get("band_id"), body.get("run_validation", False)
+            if body.get("preview"):
+                return 200, blind_replay.preview(*args)
+            out = blind_replay.submit(*args, source_hash=body.get("source_hash"))
+            return (202 if out.get("readiness") == "PREPARING" else 200), out
         if route == ("POST", "investigations") and len(p) == 3 and p[2] == "recheck":
             from .targets.recheck import recheck_measurements
             if body != {} or query:
@@ -579,9 +592,12 @@ class Api:
         if job is None:
             raise ApiError(404, "NOT_FOUND", f"no job {jid}")
         from .fieldruns import KIND_FIELD, field_status
+        from .targets import blind_replay
         from .targets.prepare import KIND_TARGET, investigation_status
         if job["kind"] == KIND_TARGET:
             return investigation_status(self.svc, jid)
+        if job["kind"] == blind_replay.KIND:
+            return blind_replay.status(self.engine, jid)
         if job["kind"] == KIND_FIELD:
             return field_status(self.engine, jid)
         return self.svc.job_status(jid)
