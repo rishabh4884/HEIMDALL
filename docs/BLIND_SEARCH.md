@@ -74,3 +74,9 @@ The field radius encloses the half-diagonal of the cutout plus a 0.01° margin a
 Only verified second-pass numerical predictions count. Malformed payloads, changed API versions, duplicate identifiers and count discrepancies cannot establish an empty field. A matching prediction in two detectors at the same time provides one exposure. An ambiguous assignment or a body that explains only part of a track stays unresolved. A negative result applies to the supplied visual magnitude limit (default V = 21) and excludes objects without magnitude parameters from the test. This can miss very red or optically faint bodies.
 
 The saved search records a SHA-256 digest per reply and includes query parameters, completion states, catalogue stars and reply digests in the comparison fingerprint. A fresh online check can change the interpretation while leaving all image measurements intact. The original search remains available.
+
+The local verification set covers 16 full searches plus one repeated-band subset. All 35 requested JPL checks completed after retrying three failed requests. None returned a matching predicted object within the stated limits. Searches with no eligible requests add no evidence about moving objects. All 17 saved runs reproduced offline from the original images, calibration and cached replies.
+
+## Crowded fields
+
+If isolated placements run out, use the [Signal test](CONTRAST_RESPONSE.md) to examine how a simulated point source responds in the field as recorded. Compare the original background with a local plane and inspect individual detector pixels. This cannot replace the end-to-end isolation and recovery checks.

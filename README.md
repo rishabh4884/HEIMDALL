@@ -56,6 +56,8 @@ measured outcomes: `docs/NASA_TARGET_MATRIX.md`; requirements: `docs/REQUIREMENT
 
 Inspect [native pixel fits](docs/IMAGE_CHECKS.md), [matched visits](docs/REPEATED_BANDS.md) and [registered image differences](docs/IMAGE_COMPARISON.md). A [blind search of saved images](docs/BLIND_SEARCH.md) tests which peaks the detector found before looking at the predicted position. Run it across the saved exposures or limit it to one repeated band.
 
+For crowded images, [test how an added source would appear](docs/CONTRAST_RESPONSE.md) at the target and nearby sky positions. Compare matched filters on the same pixels without modifying the saved search.
+
 ## Other survey observations
 
 Open **Measurements → Wavelength by visit** to see which wavelengths overlap in time. In **Flux over time** choose a single passband to see its repeated visits and [matched-star check](docs/NASA_TARGETS.md#how-the-field-check-works). Open triangles show upper limits and hollow circles show excluded readings. Move over a plot or focus a point and press the arrow keys to read exact values. Select the readout to open its observation. The linked measurements window shares the selected band and observation.

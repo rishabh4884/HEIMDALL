@@ -147,9 +147,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--source-id", help="exact Gaia DR3 identifier in the returned field")
     s.add_argument("--json", action="store_true", help="include catalogue provenance, flags, visits, power spectrum and screening tests")
     s = sub.add_parser("target", help="named (NASA-01..05) or coordinate-addressable target investigations")
-    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "search-images", "claims", "followup", "followup-run", "report"])
-    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. For recheck or search-images, use a saved tinv: version.")
+    s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "search-images", "contrast", "claims", "followup", "followup-run", "report"])
+    s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. Use a saved tinv: version for recheck or search-images, a blind run ID for contrast.")
     s.add_argument("--band-id", help="search-images: restrict the blind search to one saved repeated band")
+    s.add_argument("--obs-id", help="contrast: exposure ID within the saved blind run supplied as target")
     s.add_argument("--fill-solar", action="store_true", help="search-images: ask JPL for missing small-body predictions, one request at a time")
     s.add_argument("--validate", action="store_true", help="search-images: include injection recovery and inverted image controls")
     s.add_argument("--ra", type=float)
@@ -562,6 +563,16 @@ def _target(engine, args) -> int:
         return 0
     if args.action == "show":
         _print(engine.target_result(args.target), True)
+        return 0
+    if args.action == "contrast":
+        from .server import RE_RUN
+        from .targets.contrast_review import ContrastReview
+
+        if not RE_RUN.fullmatch(args.target or "") or not args.obs_id:
+            print("Supply a saved blind search ID and --obs-id EXPOSURE.", file=sys.stderr)
+            return 2
+        item = ContrastReview(engine, engine.load(args.target)).evaluate(args.obs_id, include_map=args.json)
+        _print(item if args.json else {k: v for k, v in item.items() if k != "sites"}, True)
         return 0
     if args.action == "search-images":
         from .targets import blind_replay

@@ -293,6 +293,32 @@ class SavedSearch(unittest.TestCase):
         with self.assertRaises(HeimdallError):
             blind_replay.execute(self.engine, request | {"method": "unknown"})
 
+    def test_contrast_uses_only_matching_pinned_local_pixels(self):
+        payload = self.request(preview=True, band_id=self.band)[1]["request"]
+        with patch("socket.create_connection", side_effect=AssertionError("network")):
+            result, _ = blind_replay.execute(self.engine, payload)
+            url = f"/api/v1/runs/{result['run_id']}/contrast"
+            obs = result["replay"]["comparison"]["rows"][0]["obs_id"]
+            query = {"obs_id": [obs]}
+            code, data = self.api.handle("GET", url, query, None)
+            self.assertEqual(code, 200)
+            self.assertEqual(data["status"], "COMPLETED")
+            self.assertEqual(data["data_origin"], "SYNTHETIC")
+            self.assertEqual(data["results_hash"], result["results_hash"])
+            self.assertEqual(data["obs_id"], obs)
+            self.assertEqual(len(data["sites"]), 24)
+            self.assertEqual(data.pop("response_hash"), canonical_hash(data))
+            self.assertEqual(len(self.engine.store.list()), 1)
+            for malformed in ({}, {"obs_id": [obs, obs]}, query | {"ra": ["1"]}):
+                with self.assertRaises(ApiError):
+                    self.api.handle("GET", url, malformed, None)
+            with self.assertRaises(HeimdallError):
+                self.api.handle("GET", url, {"obs_id": ["not-in-run"]}, None)
+            path = self.files[next(i for i, p in enumerate(self.doc["products"]) if p["obs_id"] == obs)]
+            path.write_bytes(b"changed")
+            with self.assertRaises(HeimdallError):
+                self.api.handle("GET", url, query, None)
+
     def test_context_hash_binds_geometry_and_bytes_but_allows_cache_reproduction(self):
         q = {
             "obs_id": "a",
