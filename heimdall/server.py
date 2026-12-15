@@ -13,6 +13,8 @@ Endpoints (prefix ``/api/v1``):
   POST /survey-history                explicitly collect NEOWISE and 2MASS source entries for {"version":...} or {"ra":...,"dec":...}
   GET  /optical-history               read a Gaia DR3 field or a selected time series from local state
   POST /optical-history               request the field, then a source_id from that field. Radius in arcmin (3 or 12)
+  GET  /ground-history                stored ZTF DR24 light curves at a position or selected Gaia source
+  POST /ground-history                request the ZTF light curves and optionally test a saved Gaia period
   GET  /targets/{target_id}/report?format=json|md   portable report: data, methods, validation, claims, patterns, limitations, versions
   GET  /targets/{target_id}/patterns   motion/temporal/spectral/spatial pattern record with links, dependency groups and missing dimensions
   GET  /targets/{target_id}/followup   discriminating follow-up actions (bounded, persisted, never repeated); POST /followup/{action_id}/run
@@ -155,9 +157,11 @@ class Api:
     """Routing and validation, independent of the socket layer (tested directly)."""
 
     def __init__(self, engine, worker_running=lambda: False) -> None:
+        from .ground_history import GroundHistory
         from .optical_history import OpticalHistory
         from .survey_history import SurveyHistory
         self.optical = OpticalHistory(engine.settings)
+        self.ground = GroundHistory(engine.settings, optical=self.optical)
         self.histories = SurveyHistory(engine.settings)
         self.engine = engine
         self.svc = engine.data_service()  # created eagerly: one service object per process
@@ -172,8 +176,8 @@ class Api:
         route = (method, p[0] if p else "")
         if route == ("GET", "health"):
             return 200, self.health()
-        if p in (["survey-history"], ["optical-history"]) and method in ("GET", "POST"):
-            return self.history(method, query, body, optical=p == ["optical-history"])
+        if p in (["survey-history"], ["optical-history"], ["ground-history"]) and method in ("GET", "POST"):
+            return self.history(method, query, body, optical=p == ["optical-history"], ground=p == ["ground-history"])
         if method == "GET" and p == ["benchmarks", "variability-ranking"]:
             from .targets.ml_eval import reference_benchmark
             return 200, reference_benchmark()
@@ -464,7 +468,7 @@ class Api:
         raise ApiError(404, "NOT_FOUND", f"no route for {method} {path}")
 
     # -- handlers --------------------------------------------------------------------------------------------
-    def history(self, method, query, body, *, optical=False):
+    def history(self, method, query, body, *, optical=False, ground=False):
         from .context.survey_match import anchor, position
         if method == "POST":
             if not isinstance(body, dict) or query or any(isinstance(v, (bool, dict, list)) for v in body.values()):
@@ -476,7 +480,7 @@ class Api:
             raise ApiError(400, "INPUT_INVALID", "Supply one position or version.")
         try:
             options = {}
-            if optical:
+            if optical or ground:
                 query = dict(query)
                 radius = query.pop("radius", ["3"])[0]
                 if radius not in ("3", "12"):
@@ -488,7 +492,7 @@ class Api:
                 a = position(_ra(_num(query, "ra", -360., 720.)), _num(query, "dec", -90., 90.))
             else:
                 raise ApiError(400, "INPUT_INVALID", "Supply a version or both ra and dec.")
-            service = self.optical if optical else self.histories
+            service = self.ground if ground else self.optical if optical else self.histories
             result = service.get(a, **options, collect=method == "POST", background=True)
         except ValueError as exc:
             raise ApiError(400, "INPUT_INVALID", str(exc)) from None

@@ -23,6 +23,8 @@ The [2MASS Point Source Catalog](https://www.ipac.caltech.edu/2mass/releases/all
 
 The [Gaia DR3 epoch photometry catalogue](https://doi.org/10.26093/cds/vizier.1355) is accessed through CDS VizieR at CfA. Source selection uses the ESA Gaia archive. Credit ESA/Gaia/DPAC and CDS as above.
 
+**Zwicky Transient Facility (ZTF).** Ground-based object records and photometry come from the Samuel Oschin Telescope at Palomar Observatory, distributed by NASA/IPAC IRSA. Cite Bellm et al. (2019), Graham et al. (2019) and Masci et al. (2019). Publications using the measurements should include the collaboration and funding acknowledgement in [DR24 section 1.a](https://irsa.ipac.caltech.edu/data/ZTF/docs/releases/dr24/ztf_release_notes_dr24.pdf#page=2).
+
 ## Software
 
 | Package | License | Citation |

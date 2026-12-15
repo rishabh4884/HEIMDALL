@@ -21,7 +21,7 @@ from .config import load_settings
 from .contracts.outcomes import ErrorCode, HeimdallError
 from .data_access.registry import default_registry
 
-USAGE = "usage: python3 -m heimdall {version|check|sources|access|coverage|investigate|target|survey-history|optical-history|runs|inspect|reinvestigate|validate|reproduce|skymap|playback|export|config|cache|demo}"
+USAGE = "usage: python3 -m heimdall {version|check|sources|access|coverage|investigate|target|survey-history|optical-history|ground-history|runs|inspect|reinvestigate|validate|reproduce|skymap|playback|export|config|cache|demo}"
 
 
 def _env_file() -> Path | None:
@@ -135,17 +135,27 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--no-svg", action="store_true")
     s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("survey-history", help="collect or replay independent 2MASS and NEOWISE catalogue histories")
+    s.add_argument("--version", help="exact saved tinv: version")
     s.add_argument("--target", help="saved target ID, or use --ra and --dec for a fixed position")
     s.add_argument("--ra", type=float)
     s.add_argument("--dec", type=float)
     s.add_argument("--json", action="store_true", help="include every matched frame, quality screen and archive query")
     s = sub.add_parser("optical-history", help="discover Gaia DR3 optical time series and analyse one selected source")
+    s.add_argument("--version", help="exact saved tinv: version")
     s.add_argument("--target", help="saved target ID, or use --ra and --dec for a fixed position")
     s.add_argument("--ra", type=float)
     s.add_argument("--dec", type=float)
     s.add_argument("--radius", type=int, choices=[3, 12], default=3, help="search radius in arcminutes")
     s.add_argument("--source-id", help="exact Gaia DR3 identifier in the returned field")
     s.add_argument("--json", action="store_true", help="include catalogue provenance, flags, visits, power spectrum and screening tests")
+    s = sub.add_parser("ground-history", help="inspect ZTF DR24 and check a previously saved Gaia period")
+    s.add_argument("--target", help="saved target ID, or use --ra and --dec for a fixed position")
+    s.add_argument("--version", help="exact saved tinv: version")
+    s.add_argument("--ra", type=float)
+    s.add_argument("--dec", type=float)
+    s.add_argument("--source-id", help="check this saved Gaia DR3 series in the selected field")
+    s.add_argument("--radius", type=int, choices=[3, 12], default=3, help="radius of the original Gaia field in arcminutes")
+    s.add_argument("--json", action="store_true", help="include per-exposure measurements, masks, nights and period checks")
     s = sub.add_parser("target", help="named (NASA-01..05) or coordinate-addressable target investigations")
     s.add_argument("action", choices=["list", "resolve", "run", "show", "matrix", "reevaluate", "recheck", "search-images", "contrast", "claims", "followup", "followup-run", "report"])
     s.add_argument("target", nargs="?", help="NASA-01..NASA-05 or a name fragment. Use a saved tinv: version for recheck or search-images, a blind run ID for contrast.")
@@ -364,12 +374,17 @@ def _run(args) -> int:
         return 0 if result["status"]["execution"] != "FAILED" else 1
     elif args.command == "data":
         return _data(engine, args)
-    elif args.command in ("survey-history", "optical-history"):
+    elif args.command in ("survey-history", "optical-history", "ground-history"):
         from .context.survey_match import anchor, position
         from .survey_history import SurveyHistory
         from .server import RE_TARGET
         try:
-            if args.target and RE_TARGET.fullmatch(args.target) and args.ra is None and args.dec is None:
+            if args.version is not None:
+                from .targets.blind_replay import _source
+                if args.target is not None or args.ra is not None or args.dec is not None:
+                    raise ValueError("Supply only a saved version or one position.")
+                a = anchor(_source(engine, args.version))
+            elif args.target and RE_TARGET.fullmatch(args.target) and args.ra is None and args.dec is None:
                 a = anchor(engine.target_result(args.target))
             elif not args.target and args.ra is not None and args.dec is not None:
                 a = position(args.ra, args.dec)
@@ -377,6 +392,29 @@ def _run(args) -> int:
                 raise ValueError("Supply --target with a saved ID or both --ra and --dec.")
         except ValueError as exc:
             raise HeimdallError.of(ErrorCode.INPUT_INVALID, str(exc)) from None
+        if args.command == "ground-history":
+            from .ground_history import GroundHistory
+            try:
+                result = GroundHistory(engine.settings).get(a, radius=args.radius, source_id=args.source_id, collect=True)
+            except ValueError as exc:
+                raise HeimdallError.of(ErrorCode.INPUT_INVALID, str(exc)) from None
+            if args.json:
+                _print(result, True)
+            else:
+                print(f"ZTF DR24 · {result['status']} · {result['key']}")
+                if result.get("gaia"):
+                    s = result["gaia"]["source"]
+                    print(f"Gaia DR3 {s['source_id']} · {s['identity']}")
+                for row in result.get("series", []):
+                    print(f"{row['oid']} · {row['filtercode']} · {row['n_accepted']}/{row['n_rows']} accepted · "
+                          f"{row['n_nights']} nights · {row['median_arcsec']:.3f}″ median offset")
+                    if row["transfer"]:
+                        test = row["transfer"]
+                        print(f"Gaia {test['period_days']:.3f} d · {test['status']} · {test['reason']}")
+                        if "relative_gain" in test:
+                            print(f"  Yearly error reduction {test['relative_gain']:.2%} · {test['improved_blocks']}/{test['n_blocks']} years improved · adjusted tail {test['adjusted_tail']:.4g}")
+                print(result.get("reason") or result.get("next_check"))
+            return 0 if result["status"] == "COMPLETED" else 1
         if args.command == "optical-history":
             from .optical_history import OpticalHistory
             optical = OpticalHistory(engine.settings)

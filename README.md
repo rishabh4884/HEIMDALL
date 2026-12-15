@@ -1,7 +1,6 @@
 # HEIMDALL
 
-An evidence-first investigation platform for SPHEREx observations.
-*Find the signal. Test the evidence. Follow the truth.*
+An astronomical workbench for SPHEREx images and independent observations from Gaia, ZTF, NEOWISE and 2MASS.
 
 HEIMDALL reports what was measured and what the evidence supports. It never
 claims to have detected Planet X or identified a new object. Its best possible
@@ -10,7 +9,7 @@ scenario; independent confirmation required".
 
 ## Status
 
-The scientific engine is implemented and integrated (no user interface yet):
+Run `python3 -m heimdall serve --with-worker` and open the local URL it prints. The sky is the main workspace. Pick a saved field in **Objects**, inspect a reading, or use **Survey history** at the map centre. The same engine also runs from the command line.
 
 - **Data access.** The public NASA/IPAC IRSA SPHEREx archive (TAP discovery,
   cutout retrieval, the ePSF, spectral-WCS and solid-angle calibration
@@ -65,6 +64,8 @@ Open **Measurements → Wavelength by visit** to see which wavelengths overlap i
 Open **Survey history** on the sky to play NEOWISE visits, inspect frames and exclusions, mark an earlier 2MASS position or investigate a separate nearby source. Its linked window follows the active record. The command line also accepts `python3 -m heimdall survey-history --target NASA-02` or a position with `--ra` and `--dec`. See [Survey history](docs/SURVEY_HISTORY.md) for quality checks and limits.
 
 Find published [Gaia DR3 time series](docs/OPTICAL_HISTORY.md) with `python3 -m heimdall optical-history --target NASA-05` or supply `--ra` and `--dec`. Append `--source-id` with an exact listed identifier to inspect G, BP and RP observations and test for long periods.
+
+Inspect [ZTF DR24 light curves](docs/GROUND_HISTORY.md) with `python3 -m heimdall ground-history --ra 150.1 --dec 2.2`. For a saved Gaia source, supply the same field, radius and `--source-id` to test whether its period predicts changes in independent ground-based data. All three survey commands also accept an exact `--version`.
 
 ## Web workbench
 
