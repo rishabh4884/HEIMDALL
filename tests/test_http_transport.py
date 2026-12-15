@@ -3,28 +3,41 @@
 from __future__ import annotations
 
 import gc
+import ssl
 import threading
 import time
 import unittest
+import urllib.error
 import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
-from heimdall.data_access.http import TransportTimeout, urllib_transport
+from heimdall.contracts import HeimdallError
+from heimdall.data_access.http import (
+    HttpClient,
+    TransportInterrupted,
+    TransportTimeout,
+    urllib_transport,
+)
 
 
 class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         if self.path.startswith("/slow"):
             time.sleep(0.5)
+            # This client intentionally abandons the connection after 0.1 s.
+            # Avoid writing into the expected closed socket.
+            self.close_connection = True
+            return
         code = 502 if self.path.startswith("/bad") else 429 if self.path.startswith("/limit") else 200
         body = b"<html>Proxy Error</html>" if code != 200 else b"SIMPLE  =                    T"
         self.send_response(code)
         if code == 429:
             self.send_header("Retry-After", "7")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(body) + 1 if self.path.startswith("/short") else len(body)))
         self.end_headers()
         self.wfile.write(body)
 
@@ -58,9 +71,42 @@ class TransportCleanupTests(unittest.TestCase):
         leaks = [w for w in caught if issubclass(w.category, ResourceWarning)]
         self.assertEqual(leaks, [], [str(w.message) for w in leaks])
 
+    def test_partial_reads_cannot_enter_the_cache_as_success(self):
+        for limit in [None, 200]:
+            with self.assertRaises(TransportInterrupted):
+                urllib_transport("GET", self.base + "/short", None, {}, 2.0, max_bytes=limit)
+        overflow = urllib_transport("GET", self.base + "/ok", None, {}, 2.0, max_bytes=4)
+        self.assertEqual(overflow.body, b"SIMPL")
+        bounded = urllib_transport("GET", self.base + "/ok", None, {}, 2.0, max_bytes=200)
+        self.assertTrue(bounded.body.endswith(b"T"))
 
-if __name__ == "__main__":
-    unittest.main()
+
+class ArchiveConnectionTests(unittest.TestCase):
+    def test_only_interrupted_transfers_retry_and_details_never_include_secrets(self):
+        from heimdall.context.health import probe_one
+
+        url = "https://user:secret@archive.invalid/file?private=secret"
+        for failure, kind, attempts in [
+            (ssl.SSLEOFError("secret"), "INTERRUPTED", 3),
+            (ssl.SSLCertVerificationError("secret"), "CERTIFICATE_FAILED", 1),
+            (ssl.SSLError("secret"), "TLS_FAILURE", 1),
+        ]:
+            for exc in [failure, urllib.error.URLError(failure)]:
+                with self.subTest(exc=exc), patch("urllib.request.urlopen", side_effect=exc) as open_url:
+                    delays = []
+                    c = HttpClient("test", 5, 2, sleep=delays.append)
+                    with self.assertRaises(HeimdallError) as error:
+                        c.request("GET", url)
+                    self.assertEqual(open_url.call_count, attempts)
+                    self.assertEqual(delays, [1.0, 2.0] if attempts == 3 else [])
+                    self.assertEqual(error.exception.info.detail["connection"], kind)
+                    self.assertNotIn("secret", repr(error.exception.info))
+                    for call in open_url.call_args_list:
+                        self.assertEqual(call.kwargs["context"].verify_mode, ssl.CERT_REQUIRED)
+                        self.assertTrue(call.kwargs["context"].check_hostname)
+                    health = probe_one("test", "GET", url, None, None)
+                    self.assertEqual(health["classification"], kind)
+                    self.assertNotIn("secret", repr(health))
 
 
 class ContextHealthTests(unittest.TestCase):
@@ -79,3 +125,7 @@ class ContextHealthTests(unittest.TestCase):
         h = context_health(transport=transport)
         got = {r["service"]: r["classification"] for r in h["services"]}
         self.assertEqual(got, {"gaia_dr3@IRSA": "OK", "gaia_dr3@ESA": "TIMEOUT", "catwise2020@IRSA": "UPSTREAM_HTTP_5XX", "jpl_sb_ident": "DNS_FAILURE"})
+
+
+if __name__ == "__main__":
+    unittest.main()

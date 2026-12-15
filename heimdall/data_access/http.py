@@ -2,7 +2,8 @@
 
 Failure mapping (never "empty result"):
 - connection refused, DNS failure     -> ARCHIVE_UNREACHABLE (retried)
-- TLS verification failure            -> ARCHIVE_UNREACHABLE (not retried)
+- interrupted TLS or incomplete body  -> ARCHIVE_UNREACHABLE (retried on a new connection)
+- certificate / other TLS failures    -> ARCHIVE_UNREACHABLE (not retried)
 - timeout, HTTP 408/504               -> ARCHIVE_TIMEOUT (retried)
 - HTTP 401                            -> AUTHENTICATION_FAILED
 - HTTP 403                            -> ACCESS_DENIED
@@ -16,6 +17,7 @@ credentials. The transport is injectable so tests never touch the network.
 
 from __future__ import annotations
 
+import http.client
 import os
 import random
 import socket
@@ -49,6 +51,26 @@ class TransportTlsError(Exception):
     pass
 
 
+class TransportCertificateError(TransportTlsError):
+    """Certificate or hostname validation failed."""
+
+
+class TransportInterrupted(TransportUnreachable):
+    """The connection ended before a complete answer was available."""
+
+
+def _connection_error(exc: object) -> Exception:
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return TransportTimeout(str(exc))
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return TransportCertificateError("Server certificate validation failed")
+    if isinstance(exc, (ssl.SSLEOFError, http.client.IncompleteRead, http.client.RemoteDisconnected)):
+        return TransportInterrupted("The connection ended before the response was complete")
+    if isinstance(exc, ssl.SSLError):
+        return TransportTlsError("TLS negotiation or transfer failed")
+    return TransportUnreachable(str(exc))
+
+
 Transport = Callable[[str, str, bytes | None, dict[str, str], float], HttpResponse]
 
 
@@ -75,31 +97,27 @@ def urllib_transport(method: str, url: str, data: bytes | None, headers: dict[st
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=_CONTEXT) as resp:
-            return HttpResponse(status=resp.status, body=resp.read() if max_bytes is None else resp.read(max_bytes + 1), headers=dict(resp.headers))
+            body = resp.read() if max_bytes is None else resp.read(max_bytes + 1)
+            # HTTPResponse.read(n) can silently return a partial body at EOF.
+            # Preserve the intentional one-byte overflow sentinel for callers.
+            if max_bytes is not None and len(body) <= max_bytes and getattr(resp, "length", 0):
+                raise TransportInterrupted("The response ended before the declared byte count")
+            return HttpResponse(status=resp.status, body=body, headers=dict(resp.headers))
     except urllib.error.HTTPError as exc:
         # An HTTPError owns the response socket: read what is needed, then always close it (repeated 5xx/429 answers otherwise leak
         # one open response each until garbage collection).
         try:
             try:
                 body = exc.read() if max_bytes is None else exc.read(max_bytes + 1)
-            except OSError:
+            except (OSError, http.client.IncompleteRead):
                 body = b""
             return HttpResponse(status=exc.code, body=body, headers=dict(exc.headers or {}))
         finally:
             exc.close()
-    except (socket.timeout, TimeoutError) as exc:
-        raise TransportTimeout(str(exc)) from None
     except urllib.error.URLError as exc:
-        reason = exc.reason
-        if isinstance(reason, (socket.timeout, TimeoutError)):
-            raise TransportTimeout(str(reason)) from None
-        if isinstance(reason, ssl.SSLError):
-            raise TransportTlsError(str(reason)) from None
-        raise TransportUnreachable(str(reason)) from None
-    except ssl.SSLError as exc:
-        raise TransportTlsError(str(exc)) from None
-    except OSError as exc:
-        raise TransportUnreachable(str(exc)) from None
+        raise _connection_error(exc.reason) from None
+    except (OSError, http.client.IncompleteRead) as exc:
+        raise _connection_error(exc) from None
 
 
 _RETRY_STATUS = {408: ErrorCode.ARCHIVE_TIMEOUT, 504: ErrorCode.ARCHIVE_TIMEOUT, 429: ErrorCode.RETRIEVAL_FAILED,
@@ -128,7 +146,7 @@ class HttpClient:
         """One logical request. ``timeout_s`` and ``max_retries`` override the client defaults for this call (route-specific budgets)."""
         timeout = self.timeout_s if timeout_s is None else timeout_s
         retries = self.max_retries if max_retries is None else max_retries
-        host = urllib.parse.urlsplit(url).netloc
+        host = urllib.parse.urlsplit(url).hostname or "archive"
         if self.offline:
             raise HeimdallError.of(ErrorCode.ARCHIVE_UNREACHABLE, f"offline mode: no network request to {host} is made",
                                    host=host, offline="true")
@@ -149,9 +167,25 @@ class HttpClient:
             except TransportTimeout:
                 last = HeimdallError.of(ErrorCode.ARCHIVE_TIMEOUT, f"request to {host} timed out", host=host, source=self.source_id)
                 continue
+            except TransportCertificateError:
+                raise HeimdallError.of(
+                    ErrorCode.ARCHIVE_UNREACHABLE,
+                    f"Cannot verify the certificate for {host}. Check the system clock and trusted certificates before retrying.",
+                    host=host, source=self.source_id, connection="CERTIFICATE_FAILED",
+                ) from None
             except TransportTlsError:
-                raise HeimdallError.of(ErrorCode.ARCHIVE_UNREACHABLE, f"TLS verification failed for {host}", host=host,
-                                       source=self.source_id) from None
+                raise HeimdallError.of(
+                    ErrorCode.ARCHIVE_UNREACHABLE,
+                    f"The secure connection to {host} failed. Check the network and retry.",
+                    host=host, source=self.source_id, connection="TLS_FAILURE",
+                ) from None
+            except TransportInterrupted:
+                last = HeimdallError.of(
+                    ErrorCode.ARCHIVE_UNREACHABLE,
+                    f"The connection to {host} ended before the transfer finished. Retry the missing data.",
+                    host=host, source=self.source_id, connection="INTERRUPTED",
+                )
+                continue
             except TransportUnreachable:
                 last = HeimdallError.of(ErrorCode.ARCHIVE_UNREACHABLE, f"{host} is unreachable", host=host, source=self.source_id)
                 continue

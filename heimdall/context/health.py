@@ -2,7 +2,8 @@
 
 Classification: ``OK`` (a usable answer), ``SERVICE_ANSWERED_ERROR`` (the service itself answered with an HTTP error),
 ``UPSTREAM_HTTP_5XX`` (5xx, from the service or an intermediate proxy -- they cannot be told apart from the status alone),
-``TIMEOUT``, ``DNS_FAILURE``, ``CONNECTION_REFUSED``, ``TLS_FAILURE``, ``NETWORK_UNREACHABLE``. Whether an HTTP(S) proxy is configured is
+``TIMEOUT``, ``DNS_FAILURE``, ``CONNECTION_REFUSED``, ``CERTIFICATE_FAILED``, ``INTERRUPTED``, ``TLS_FAILURE``,
+``NETWORK_UNREACHABLE``. Whether an HTTP(S) proxy is configured is
 reported (host only, never credentials), so proxy-mediated failures are not attributed to the service without evidence.
 """
 
@@ -14,7 +15,14 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
-from ..data_access.http import TransportTimeout, TransportTlsError, TransportUnreachable, urllib_transport
+from ..data_access.http import (
+    TransportCertificateError,
+    TransportInterrupted,
+    TransportTimeout,
+    TransportTlsError,
+    TransportUnreachable,
+    urllib_transport,
+)
 from .gaia import ESA_TAP_SYNC, TAP_SYNC
 from .small_bodies import SBIDENT_URL
 
@@ -38,6 +46,10 @@ def _classify_exc(exc: Exception) -> str:
     msg = str(exc).lower()
     if isinstance(exc, TransportTimeout) or "timed out" in msg:
         return "TIMEOUT"
+    if isinstance(exc, TransportCertificateError):
+        return "CERTIFICATE_FAILED"
+    if isinstance(exc, TransportInterrupted):
+        return "INTERRUPTED"
     if isinstance(exc, TransportTlsError):
         return "TLS_FAILURE"
     if "nodename" in msg or "name or service not known" in msg or "getaddrinfo" in msg or "temporary failure in name resolution" in msg:
