@@ -4,6 +4,13 @@ A field can be too crowded to place an **isolated** test star. The useful next s
 
 ## How to repeat a test
 
+1. Open **Objects → Saved fields**, choose **Trace on sky** and select an exposure. Alternatively choose **Investigation → Blind peaks** on the original version. If no search exists, use **Search saved images** first.
+2. Select **Signal test ↗** on the sky or in the linked table. The resizable window follows the current image. Browsers that block new windows show the same controls in the workbench.
+3. Move **Added flux** through the recorded sky and seven simulated levels. **Zero** compares the unmodified score grids. **Sweep flux** plays once. Select a recovery-plot column to jump to a level. Select a filter row to change the score displayed.
+4. Use **Position** to move between the target and the 24 offset paths. An occupied site cannot count a second time. **Test an offset** picks a position that started free of qualifying peaks. Hover either grid, or focus it and use the arrow keys. Home returns to the middle cell. A box on the aligned FITS layer marks the same pixel and reports its original surface brightness.
+5. The cross marks the subpixel input and the dashed circle shows the match radius. A solid ring marks the strongest qualifying peak. The filter score grids have detector orientation. The celestial map retains its own rotation. Use **Exposure table** for the corresponding real fits, **Repeated bands** for comparable wavelengths or **Survey history** to check independent data.
+6. Changing exposure cancels the flux sweep. During sky playback, pause on a frame to run the experiment. **JSON** exports the results and grids for all positions, including reasons for omissions.
+
 Run a [saved-image search](BLIND_SEARCH.md). Use the run identifier and one observation identifier in that search.
 
 ```sh

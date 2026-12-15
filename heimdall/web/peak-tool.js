@@ -1,11 +1,12 @@
 import { companion } from "./linked-window.js";
+import { contrastTool } from "./contrast-tool.js";
 import { belongsToView, drawPeaks, startingImage } from "./peak-map.js";
 import { peakDock, peakPreview, peakReadout, peakTable, offsetId, when } from "./peak-view.js";
 import { describe } from "./api.js";
 import { action, empty, finite, h, list, number, para, stack } from "./records.js";
 import { PATTERNS } from "./state.js";
 
-export function peakTool({state,sky,client,root,dialog,openDialog,dialogContent,submit,matches,
+export function peakTool({state,sky,native,client,root,dialog,openDialog,dialogContent,submit,matches,
     stop,play,inspect,begin,advance,refresh,syncUrl,announce,notice,download}) {
   let seq=0, preview=null, filter="all", stamp="", lastTable="", inline=null;
   const child=companion({title:"Blind peak review",className:"peak-window",width:1140,height:830,
@@ -20,12 +21,26 @@ export function peakTool({state,sky,client,root,dialog,openDialog,dialogContent,
       lastTable="";
     }});
   const active=()=>state.peakFocus;
+  const signal=contrastTool({active,playing:()=>!!state.playing,client,dialog,openDialog,download,
+    point:(id,x,y)=>native.point(id,x,y,undefined,"signal"),clearPoint:()=>native.clearProbe("signal"),
+    route(name,value) {
+      const ctx=active();
+      if (!ctx) return;
+      if (name==="pause") return stop("by you");
+      if (name==="select") {
+        const next=value==="target"?null:Number(value);
+        if (next!==ctx.offset) pick(next===null?ctx.offset:next);
+        return;
+      }
+      command(name);
+    }});
 
   function close() {
     seq++;
     preview=null;
     if (dialog.open && ["peak-loading","peak-preview"].includes(dialog.dataset.kind)) dialog.close();
     if (!active()) return;
+    signal.disconnect();
     state.peakFocus=null;
     root.hidden=true;
     stamp=""; lastTable="";
@@ -161,12 +176,20 @@ export function peakTool({state,sky,client,root,dialog,openDialog,dialogContent,
     }
     root.hidden=false;
     renderWindow();
+    signal.sync();
   }
 
   function controls(e) {
     const el=e.target.closest("[data-peak]"),ctx=active();
     if (!ctx || !el) return;
     const {peak,idx,group}=el.dataset;
+    return command(peak,idx,group);
+  }
+
+  function command(peak,idx,group) {
+    const ctx=active();
+    if (!ctx) return;
+    if (peak==="signal") {stop(); return signal.show();}
     if (peak==="play") return play();
     if (peak==="group") {filter=group; return renderWindow();}
     if (peak==="scrub") return;

@@ -173,17 +173,22 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
     const next=currentExposure({...state,frame:epoch.id,frameIds},matches);
     if (next) request(next).catch(()=>{}); // Failure is reported only if this frame is actually requested.
   }
-  function point(obs,x,y,subtracted) {
+  function point(obs,x,y,subtracted,owner="fit") {
     if (row?.obs_id!==obs || mode!=="image") return;
     if (layer && transform?.aligned) {
       const u=x-layer.left,v=y-layer.bottom,i=v*layer.width+u;
       if (u>=0 && v>=0 && u<layer.width && v<layer.height && layer.mask[i]!==2) {
         const raw=layer.data[i];
-        const detail=finite(subtracted) ? ` · sky ${number(raw-subtracted,5)} · net ${number(subtracted,5)}` : " · excluded";
+        const detail=finite(subtracted) ? ` · sky ${number(raw-subtracted,5)} · net ${number(subtracted,5)}` :
+          owner==="signal" ? " · recorded" : " · excluded";
         by("readout").textContent=`x ${x}  y ${y} · FITS ${number(raw,5)}${detail} MJy/sr`;
       } else by("readout").textContent="Outside the available image";
     }
-    probe={x,y}; sky.requestDraw();
+    probe={x,y,owner}; sky.requestDraw();
+  }
+  function clearProbe(owner) {
+    if (probe?.owner!==owner) return;
+    probe=null; by("readout").textContent=""; sky.requestDraw();
   }
   function overlay(obs,kind) {
     patch=null;
@@ -273,6 +278,6 @@ export function nativeLayer({sky,client,state,matches,root,inspect}) {
     status(stamp + (layer.cropped?" · crop":"")+(patch?` · ${patch.kind} ${patch.n}×${patch.n} inset`:""));
     by("lock").title=`${held?"Fixed range":"Per-image range"} ${number(scale[0],4)} – ${number(scale[2],4)} MJy/sr. Display only. Sampled alignment error ≤ ${number(transform.maxError,4)} px.`;
   };
-  return {sync,point,overlay,screenPixel,preload,ready:()=>ready, current:()=>row?.obs_id, image:()=>choose("image"),
+  return {sync,point,clearProbe,overlay,screenPixel,preload,ready:()=>ready, current:()=>row?.obs_id, image:()=>choose("image"),
     mosaic() { if (row) choose("mosaic"); }};
 }

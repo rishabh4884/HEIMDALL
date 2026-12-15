@@ -70,7 +70,7 @@ const surveys = createSurveyTool({ client, state, sky, openPanel, fieldCenter, d
 const native = nativeLayer({ sky,client,state,matches,root:$("native-layer"),inspect:id=>select("observation",id) });
 const repeats = repeatSky({sky,state,root:$("repeat-focus"),openPanel,openTray,refresh:renderVisuals,announce,
   play,stop:stopPlayback,inspect:(id,step)=>select("observation",id,{keepPanel:step,step})});
-const peaks=peakTool({state,sky,client,root:$("peak-focus"),dialog:$("dialog"),openDialog,
+const peaks=peakTool({state,sky,native,client,root:$("peak-focus"),dialog:$("dialog"),openDialog,
   dialogContent:(...args)=>dialogContent(...args),submit,matches,play,stop:stopPlayback,
   inspect:(id,step)=>select("observation",id,{keepPanel:step,step}),
   begin() {

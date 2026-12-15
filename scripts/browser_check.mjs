@@ -632,6 +632,42 @@ try {
     await shot("passband-probe");
     return band;
   });
+  if (PEAKS) await check("signal test links positions, simulated fluxes and native pixels to the current exposure",async()=>{
+    const before=posts.length;
+    await go("/?version="+encodeURIComponent(PEAKS));
+    await waitFor('document.querySelector("#record [data-action=peak-open]")');
+    await click("#record [data-action=peak-open]");
+    await waitFor('!document.querySelector("#peak-focus").hidden');
+    await evaluate(`const op=window.open.bind(window);window.open=(...a)=>(window.responseWindow=op(...a));
+      document.querySelector("#peak-focus [data-peak=signal]").click()`,true);
+    const win="window.responseWindow.document";
+    await waitFor('window.responseWindow?.document.querySelector("[data-signal=flux]")');
+    assert(await evaluate(`const d=${win};return d.querySelectorAll(".signal-grid").length===2 &&
+      d.querySelectorAll(".signal-modes button").length===4 && d.body.scrollWidth<=d.documentElement.clientWidth+1`),"missing patches, filters or overflow");
+    await evaluate(`const d=${win};d.querySelector("[data-signal=free]")?.click();d.querySelector("[data-code=paired]").click();
+      d.querySelector("[data-signal=zero]").click()`);
+    assert(await evaluate(`const d=${win}; return d.querySelector("[data-signal=flux]").value==="0" &&
+      d.querySelectorAll("[data-grid=sky] rect:first-child")[0]?.getAttribute("fill")===d.querySelectorAll("[data-grid=sim] rect:first-child")[0]?.getAttribute("fill")`),"zero addition changed the filter map");
+    await waitFor('document.querySelector("#native-layer").dataset.aligned');
+    await evaluate(`const d=${win};d.querySelector("[data-code='3']").dispatchEvent(new MouseEvent("click",{bubbles:true}));
+      d.querySelector("[data-grid]").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}))`);
+    assert(await evaluate(`const d=${win};return d.querySelector("[data-signal=flux]").value==="3" &&
+      d.querySelector(".signal-cells").textContent.includes("Plane") &&
+      d.querySelector(".signal-cells").textContent.split(" · ")[0]===document.querySelector("[data-native=readout]").textContent.split(" · ")[0]`),"cross-window detector probe disagrees");
+    await shot("signal-offset");
+    await evaluate(`const d=${win};d.querySelector("[data-signal=next]").click();d.querySelector("[data-signal=next]").click()`);
+    await waitFor(`${win}.querySelector("[data-signal=export]")`);
+    assert(await evaluate(`return ${win}.querySelector("header").textContent.includes(new URLSearchParams(location.search).get("sel").slice("observation:".length))`),"signal test showed an earlier exposure");
+    await click("#peak-focus [data-peak=play]");
+    await waitFor(`${win}.querySelector("[data-signal=pause]")`);
+    await evaluate(`${win}.querySelector("[data-signal=pause]").click()`);
+    await waitFor(`${win}.querySelector("[data-signal=export]")`);
+    await evaluate("window.responseWindow.close();window.open=()=>null");
+    await click("#peak-focus [data-peak=signal]");
+    await waitFor('document.querySelector("dialog[open] .signal-review [data-signal=export]")');
+    assert(posts.length===before,"the experiment submitted a job");
+    await shot("signal-inline");
+  });
   if (PEAKS) await check("blind peaks, time, exposure filters, comparison paths and link restoration",async()=>{
     const before=posts.length;
     await go("/");

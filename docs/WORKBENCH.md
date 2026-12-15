@@ -127,3 +127,7 @@ From the command line run `python3 -m heimdall target recheck <investigation-id>
 Omit `--dry-run` to store the separate version. The corresponding local API is
 `POST /api/v1/investigations/{investigation-id}/recheck` with an empty JSON object. Repeated submissions with
 the same inputs, settings and analysis return the existing version. The parent must be the original pinned version.
+
+### Signal test
+
+Choose a saved [blind search](BLIND_SEARCH.md) and select **Signal test ↗** on the exposure controls. Probe real and simulated point-source filter scores, vary the added flux in µJy, try nearby sky paths and compare the same cells while fitting a sloping background. The [Signal test instructions](CONTRAST_RESPONSE.md) describe what a simulated peak can establish and how to export the experiment.

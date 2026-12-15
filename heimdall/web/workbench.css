@@ -1165,3 +1165,91 @@ dialog[data-kind=peak-table] { width:min(96vw,1130px); }
 @media (max-height:530px) and (min-width:600px) {
   #peak-focus { bottom:35px; left:auto; transform:none; right:7px; width:min(420px,55%); }
 }
+
+/* Detector response. The recorded image never receives a simulated overlay. */
+.peak-caption span { flex:1; min-width:0; }
+#peak-focus [data-peak=signal] { color:#c5bbff; white-space:nowrap; }
+body.signal-window { height:auto; overflow:auto; }
+dialog[data-kind=signal-test] { width:min(96vw,1060px); }
+.signal-review {
+  margin:auto; padding:0 clamp(12px,2.3vw,26px) 32px; max-width:1280px; overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums; container:signal / inline-size;
+}
+dialog .signal-review { padding:0 0 15px; }
+.signal-review :is(header,.signal-row,.signal-actions,.signal-footer) { display:flex; align-items:center; gap:7px; }
+.signal-review :is(.signal-actions,.signal-footer,.signal-row) { flex-wrap:wrap; }
+.signal-review header { position:sticky; top:0; z-index:1; background:var(--paper); border-bottom:1px solid var(--rule); padding:11px 0; }
+.signal-review :is(header,.signal-row)>div { flex:1; }
+.signal-review :is(header,.signal-row) :is(span,p) { font:.84rem/1.6 var(--mono); color:var(--muted); }
+.signal-review :is(header,.signal-row) p { margin:0; }
+.signal-review header strong { font-size:1.04rem; font-weight:590; }
+.signal-review button, .signal-review select {
+  background:#202538; color:#e0e3f5; border-radius:4px; padding:5px 10px;
+  min-height:30px; font-size:.9rem; font-weight:540; line-height:1.5;
+}
+.signal-review select { border:1px solid var(--rule); max-width:100%; }
+.signal-review button:not(:disabled):hover, .signal-review button[aria-pressed=true] { background:#343252; color:var(--ink); }
+.signal-review button:focus-visible { outline-offset:0; }
+.signal-row { margin:14px 0; }
+.signal-row label { color:var(--muted); font-size:.83rem; display:grid; gap:2px; max-width:100%; }
+.signal-row select { margin:0; min-width:0; width:auto; }
+.signal-row span { margin-left:8px; }
+.signal-review h2 { font-size:1.29rem; letter-spacing:-.015em; font-weight:575; margin:0; }
+.signal-review h3 { margin:0; font-size:1.08rem; font-weight:560; }
+.signal-unavailable { padding:18px 0; }
+.signal-body { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:clamp(16px,3vw,42px); border-block:1px solid var(--rule); padding:14px 0; }
+.signal-body section { min-width:0; }
+.signal-note { margin:4px 0 10px; color:var(--muted); font-size:.89rem; line-height:1.48; }
+.signal-pair { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px auto 4px; }
+.signal-pair figure { margin:0; }
+.signal-pair figcaption { font-weight:560; padding-bottom:4px; font-size:.91rem; }
+.signal-pair figure+figure figcaption { color:#d6c5ff; }
+.signal-pair small { color:var(--muted); display:block; font:.86rem var(--mono); margin:5px 0; }
+.signal-grid, .signal-curve { display:block; width:100%; height:auto; stroke:none; }
+.signal-grid { background:#090c13; cursor:crosshair; touch-action:pan-y; user-select:none; }
+.signal-grid:focus-visible { outline-offset:1px; }
+.signal-guide { filter:drop-shadow(0 1px 1px #000); }
+.signal-cells { display:block; padding:6px 0; font:.9rem/1.5 var(--mono); color:#c1dfff; }
+.signal-answer { font-size:.99rem; color:#dbceff; font-weight:580; margin:4px 0; }
+.signal-ramp { display:flex; align-items:center; gap:7px; font:.75rem var(--mono); color:var(--muted); }
+.signal-ramp i { flex:auto; height:5px; background:linear-gradient(90deg,#a5e1ff,#20629e,#0f121d); }
+.signal-ramp i:last-of-type { background:linear-gradient(90deg,#0f121d,#7753b4,#f5e6ff); }
+.signal-flux { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:2px; font-size:.91rem; }
+.signal-flux input { grid-column:1/-1; cursor:ew-resize; width:100%; margin:0; height:32px; accent-color:var(--accent); }
+.signal-flux output { color:#d2c6ff; font:.94rem var(--mono); text-align:right; }
+.signal-curve { margin:10px auto 8px; max-height:275px; }
+.signal-curve text { fill:#c4cbdb; font:12px var(--mono); }
+.signal-curve [data-signal] { cursor:pointer; }
+.signal-curve [data-signal]:hover text { fill:#fff; }
+.signal-heads,.signal-modes button { display:grid; grid-template-columns:minmax(0,1.65fr) 1fr .8fr .8fr; gap:3px; align-items:center; text-align:right; }
+.signal-heads { color:var(--muted); font-size:.8rem; padding:4px 10px; }
+.signal-modes button { background:#171b28; width:100%; padding-block:8px; margin-bottom:3px; }
+.signal-modes button span:not(:first-child) { font:.91rem var(--mono); }
+.signal-heads span:first-child, .signal-modes button span:first-child { text-align:left; }
+.signal-modes svg { width:14px; height:8px; stroke:none; margin-right:7px; }
+.signal-evidence { color:#dee2fa; margin:16px 0 5px; line-height:1.6; max-width:52ch; }
+.signal-footer { margin:14px 0; }
+.signal-footer p { font-size:.86rem; color:var(--muted); margin:4px 0; }
+.signal-review .table-wrap { overflow:auto; }
+.signal-review td { white-space:nowrap; }
+@container signal (max-width:745px) {
+  .signal-body { grid-template-columns:minmax(0,1fr); }
+  .signal-pair { max-width:480px; }
+  .signal-review header { flex-wrap:wrap; }
+  .signal-review :is(header,.signal-row)>div { flex:1 0 100%; }
+  .signal-review header { position:static; }
+  .signal-row label { width:100%; }
+  .signal-heads, .signal-modes button { font-size:.8rem; padding-inline:5px; }
+  .signal-modes svg { width:9px; margin-right:4px; }
+  .signal-flux output,.signal-cells { font-size:.81rem; }
+}
+@media (max-height:625px) {
+  .signal-review header { position:static; padding:6px 0; }
+  .signal-row { margin:5px 0; }
+  .signal-review .signal-body { padding-top:6px; }
+  .signal-note { margin-bottom:5px; }
+  .signal-pair { max-width:348px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .signal-review button { transition:background-color .13s ease-out; }
+}

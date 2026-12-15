@@ -154,6 +154,7 @@ export function peakDock(ctx,playing) {
         aria-label="Exposure in time order" aria-valuetext="${h(when(row)+" · "+rowSummary(row))}"></div>
       <output>${i+1} / ${n}</output></div>
     <div class="peak-caption"><span>${h(when(row))} · ${h(wave(row))}</span>
+      ${control("signal","Test a simulated point source at this position","Signal test ↗")}
       ${control("inspect","Open this exposure and its measurements","Inspect")}</div>
     <output class="peak-reading" aria-live="${playing?"off":"polite"}" data-state="${h(peakState(row))}">${h(peakReadout(ctx))}</output>
     ${n!==c.n_requested ? `<small>Showing ${n} of ${c.n_requested} images. Counts use the full search.</small>`:""}`;
@@ -224,7 +225,8 @@ export function peakTable(ctx,filter="all",playing=false) {
     ${control("play",playing?"Pause exposures":"Play exposures",playing?"Pause":"Play",ctx.rows.length<2?"disabled":"")}
     ${control("export","Export peak map as JSON","JSON ↓")}</header>
     <h2>${h(headline(c))}</h2><p>${h(counts(c))} · ${h(ctx.data.data_origin)}</p>
-    ${para(interpret(c))}<div class="peak-groups peak-steps">${nextSteps(ctx)}</div>
+    ${para(interpret(c))}<div class="peak-groups peak-steps">
+      ${control("signal","Test a simulated point source at this position","Signal test ↗")}${nextSteps(ctx)}</div>
     <div class="peak-layout"><section><div class="peak-groups">
      ${[["all","All"],["accepted","Accepted"],["rejected","Rejected"],["empty","No peak"],["excluded","Excluded"]]
        .map(([id,name])=>countLink(id,name).replace("<button",`<button aria-pressed="${filter===id}"`)).join("")}
