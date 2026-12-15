@@ -2,6 +2,8 @@
 
 Deep Dive uses field-specific regression for **exploratory image quality review**. See the nested holdouts below. The restrictions on astrophysical classification, variability ranking, detection claims and attention scores remain in force.
 
+The [offset recovery experiment](RECOVERY_FORECAST.md) studies a separate question. It predicts the measured outcome of an added-source test on nearby pixels. The training and evaluation scripts use coordinate-selected fields and explicitly separate the prediction from the measurement.
+
 ## Original classification decision
 
 Decision date: 2026-10-29. Status: **not justified with current evidence**.

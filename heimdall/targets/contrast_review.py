@@ -26,7 +26,7 @@ class ContrastReview:
         req = (run.get("replay") or {}).get("request")
         if not req or not blind_replay._matches(run, run["run_id"], req):
             _invalid("Choose an intact saved-image search.")
-        checked, doc, products, cal, _, region = blind_replay._request(
+        checked, doc, products, cal, measurements, region = blind_replay._request(
             engine, req["version"], req["band_id"], req["run_validation"]
         )
         self.cfg = EngineConfig.from_dict(run["config"])
@@ -40,6 +40,7 @@ class ContrastReview:
         self.rows = {r["obs_id"]: r for r in run["replay"]["comparison"]["rows"]}
         self.observed = {o["obs_id"]: o for o in run["observations"]}
         self.products = {p["obs_id"]: p for p in products}
+        self.measurements = {m["obs_id"]: m for m in measurements}
         if (
             self.products.keys() != self.observed.keys()
             or self.rows.keys() != self.products.keys()
