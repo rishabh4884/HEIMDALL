@@ -74,7 +74,7 @@ export function peakTool({state,sky,native,client,root,dialog,openDialog,dialogC
     const token=++seq, gen=state.gen;
     const task=restore?null:openDialog("Blind peak search",empty("Checking the exposure and position records…"),"peak-loading");
     try {
-      const data=await client.get(`/runs/${id}/peak-map`);
+      const data=await client.get(`/runs/${id}/peak-map`,{params:{forecast:1}});
       if (token!==seq || gen!==state.gen || !restore && (!dialog.open || dialog.dataset.kind!=="peak-loading")) return;
       if (!belongsToView(data,state,id)) throw new Error("These peaks belong to another image set. Open the original version or run a new search.");
       const rows=data.comparison.rows.filter(r=>matches(r));
@@ -130,7 +130,8 @@ export function peakTool({state,sky,native,client,root,dialog,openDialog,dialogC
       rows.scrollTop=listTop;
       if (chosen) {
         const y=chosen.offsetTop;
-        if (y<rows.scrollTop || y+chosen.offsetHeight>rows.scrollTop+rows.clientHeight) rows.scrollTop=y-rows.clientHeight*.4;
+        const top=rows.querySelector(".forecast-columns")?.offsetHeight||0;
+        if (y<rows.scrollTop+top || y+chosen.offsetHeight>rows.scrollTop+rows.clientHeight) rows.scrollTop=y-rows.clientHeight*.4;
       }
       if (focused?.peak) [...target.querySelectorAll("[data-peak]")].find(el=>el.dataset.peak===focused.peak &&
         el.dataset.group===focused.group && el.dataset.idx===focused.idx)?.focus({preventScroll:true});
@@ -183,13 +184,17 @@ export function peakTool({state,sky,native,client,root,dialog,openDialog,dialogC
     const el=e.target.closest("[data-peak]"),ctx=active();
     if (!ctx || !el) return;
     const {peak,idx,group}=el.dataset;
-    return command(peak,idx,group);
+    return command(peak,idx,group,el.ownerDocument.defaultView);
   }
 
-  function command(peak,idx,group) {
+  function command(peak,idx,group,initiator) {
     const ctx=active();
     if (!ctx) return;
-    if (peak==="signal") {stop(); return signal.show();}
+    if (peak==="signal" || peak==="trial") {
+      stop();
+      if (peak==="trial" && ctx.offset!==null) pick(ctx.offset);
+      return signal.show(peak==="trial",initiator);
+    }
     if (peak==="play") return play();
     if (peak==="group") {filter=group; return renderWindow();}
     if (peak==="scrub") return;

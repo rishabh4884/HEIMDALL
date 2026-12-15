@@ -26,12 +26,17 @@ export function contrastTool({active,playing,client,dialog,openDialog,download,r
     inline=null;
     if (root()) root().innerHTML=empty("Select another saved blind search to reconnect this signal test.");
   }
-  function show() {
+  function show(trial=false,initiator=window) {
     if (!active()) return;
-    if (!child.open()) {
+    if (trial) {opts.mode="field";opts.level=3;}
+    if (!child.open(initiator)) {
+      if (initiator!==window) window.focus();
       openDialog("Signal test",'<div class="signal-review"></div>',"signal-test");
       inline=dialog.querySelector(".signal-review");
       bind(inline);
+    } else if (inline?.isConnected && dialog.open && dialog.dataset.kind==="signal-test") {
+      dialog.close();
+      inline=null;
     }
     sync(true);
   }
@@ -136,6 +141,10 @@ export function contrastTool({active,playing,client,dialog,openDialog,download,r
       if (["site","flux"].includes(signal)) return;
       pause();
       if (signal==="retry") return sync(true);
+      if (signal==="forecast") {
+        opts.mode="field";
+        return adjust("level",Number(code));
+      }
       if (signal==="mode") return adjust("mode",code);
       if (signal==="zero"||signal==="level") return adjust("level",Number(code||0));
       if (signal==="export" && data && sameExperiment(active(),data))

@@ -2,6 +2,7 @@
 // always come from the verified exposure, including when the probe is linked.
 import { details, facts, finite, h, label, list, number, para, table } from "./records.js";
 import { offsetId, peakName, studyName, wave, when } from "./peak-view.js";
+import { previewPanel } from "./recovery-preview.js";
 
 const filters={
   field:["Field","#9bcaff","Original sky estimate, then a point-source filter."],
@@ -222,7 +223,7 @@ export function signalView(ctx,data,{level,mode,cell}) {
     return shell(ctx,data,`<section class="signal-unavailable"><h3>${h(key?reason(key):"Position unavailable")}</h3>${para(path)}
       ${nextChecks(ctx,null)}</section>${provenance(data,site)}`);
   }
-  return shell(ctx,data,`<div class="signal-body">
+  return shell(ctx,data,`${previewPanel(ctx,data)}<div class="signal-body">
    <section><h3 data-signal-title>${filters[mode][0]} · ${h(nameFor(site))}</h3>
      <p class="signal-note" data-signal-description>${filters[mode][2]}</p>
      <label class="signal-flux">Added flux <output>${h(levelLabel(data,level))}</output>

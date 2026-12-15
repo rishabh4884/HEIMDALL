@@ -52,6 +52,8 @@ A typical error is not a per-image confidence interval. These twelve directions 
 
 ## Reviewing a saved search
 
+In **Blind peaks → Table ↗**, the rightmost column gives the forecast for each exposure. **With forecast** filters the table. Selecting a row updates the sky, model inputs and detector bias. Choose **Measure 7×** to open the linked Signal test on the target. A blue line marks the forecast and a violet point marks the measured fraction. The signed difference is measured minus predicted. **Inspect 7×** returns the image grids to the field filter at the reference brightness after a sweep. A missing estimate leaves the measured counts available.
+
 Use `python3 -m heimdall target forecast RUN_ID --json` or request `GET /api/v1/runs/RUN_ID/peak-map?forecast=1`. These paths read local measurements only. The ordinary peak map keeps its original representation. The extended map includes the preview and commits to it in a separate map hash. A preview has its own digest, run and parent hashes, training and evaluation digests, regression terms, clipping flag and validation errors. No stored run changes.
 
 The runtime checks the saved comparison and the pinned parent, their image lists and processing configuration. Only real data from the tested instrument and reduction with a crop radius in [0.04°, 0.06°] qualify. A new direction uses the eleven-field fit. A matching target key, centre within one degree, observation ID or product digest selects a fit that omitted the entire overlapping field. Multiple overlaps disable the preview. Each of these ten-field fits also passed the published review criteria on the same reserved directions. This is a safeguard against self-prediction. It contributes no additional independent test fields.

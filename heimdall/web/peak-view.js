@@ -3,6 +3,7 @@ import { action, details, facts, finite, h, json, label, list, number, para, sta
 import { formatEpoch } from "./timeline.js";
 import { recoveryReview } from "./field-controls.js";
 import { fieldName, savedStudies } from "./saved-fields.js";
+import { previewCell, previewFor, previewLabel, previewPanel } from "./recovery-preview.js";
 
 export const peakNames = {
   NEARBY:"Nearby peak", MULTIPLE:"Multiple peaks", REJECTED_ONLY:"Rejected peak", NO_PEAK:"No accepted peak",
@@ -154,7 +155,7 @@ export function peakDock(ctx,playing) {
         aria-label="Exposure in time order" aria-valuetext="${h(when(row)+" · "+rowSummary(row))}"></div>
       <output>${i+1} / ${n}</output></div>
     <div class="peak-caption"><span>${h(when(row))} · ${h(wave(row))}</span>
-      ${control("signal","Test a simulated point source at this position","Signal test ↗")}
+      ${control("signal","Signal test · "+(previewLabel(ctx.data,row)||"Test a simulated point source at this position"),"Signal test ↗")}
       ${control("inspect","Open this exposure and its measurements","Inspect")}</div>
     <output class="peak-reading" aria-live="${playing?"off":"polite"}" data-state="${h(peakState(row))}">${h(peakReadout(ctx))}</output>
     ${n!==c.n_requested ? `<small>Showing ${n} of ${c.n_requested} images. Counts use the full search.</small>`:""}`;
@@ -218,8 +219,13 @@ function nextSteps(ctx) {
 export function peakTable(ctx,filter="all",playing=false) {
   const c=ctx.data.comparison,req=ctx.data.request,solar=ctx.data.solar;
   const row=ctx.rows[ctx.index];
-  const set=ctx.rows.map((r,i)=>({r,i})).filter(({r})=>filter==="all"||filter==="accepted"&&r.accepted.length||
-    filter==="rejected"&&r.rejected.length||filter==="excluded"&&r.excluded||filter==="empty"&&r.state==="NO_PEAK");
+  const items=ctx.rows.map((r,i)=>({r,i,preview:previewFor(ctx.data,r)}));
+  const predictions=items.some(it=>it.preview?.status==="PREVIEW");
+  const groups=[["all","All"],["accepted","Accepted"],["rejected","Rejected"],["empty","No peak"],["excluded","Excluded"]];
+  if (predictions) groups.push(["forecast","With forecast"]);
+  const set=items.filter(({r,preview})=>filter==="all"||filter==="accepted"&&r.accepted.length||
+    filter==="rejected"&&r.rejected.length||filter==="excluded"&&r.excluded||filter==="empty"&&r.state==="NO_PEAK"||
+    filter==="forecast"&&preview?.status==="PREVIEW");
   return `<header><div><strong>${h(studyName(ctx))}</strong>
     <p>${h(req.band_id||"All saved images")} · ${req.run_validation?"With controls":"Blind search"}</p></div>
     ${control("play",playing?"Pause exposures":"Play exposures",playing?"Pause":"Play",ctx.rows.length<2?"disabled":"")}
@@ -227,13 +233,16 @@ export function peakTable(ctx,filter="all",playing=false) {
     <h2>${h(headline(c))}</h2><p>${h(counts(c))} · ${h(ctx.data.data_origin)}</p>
     ${para(interpret(c))}<div class="peak-groups peak-steps">
       ${control("signal","Test a simulated point source at this position","Signal test ↗")}${nextSteps(ctx)}</div>
+    ${!set.some(item=>item.r===row)?para("Selected image outside this filter · "+when(row)+" · "+wave(row)):""}
+    ${previewPanel(ctx)}
     <div class="peak-layout"><section><div class="peak-groups">
-     ${[["all","All"],["accepted","Accepted"],["rejected","Rejected"],["empty","No peak"],["excluded","Excluded"]]
+     ${groups
        .map(([id,name])=>countLink(id,name).replace("<button",`<button aria-pressed="${filter===id}"`)).join("")}
       <span>${set.length} / ${c.n_requested}</span></div>
-      <div class="peak-list" role="group" aria-label="Search results by exposure">
-      ${set.map(({r,i})=>`<button type="button" data-peak="row" data-idx="${i}" aria-current="${r===row}" data-state="${h(peakState(r))}">
-       <span>${h(when(r).replace(" UTC",""))}</span><span>${h(wave(r))}</span><span>${h(peakName(r))}</span><span>${finite(chosenPeak(r)?.snr)?number(chosenPeak(r).snr,2)+"σ":"—"}</span></button>`).join("")||para("No images in this group.")}
+      <div class="peak-list${predictions?" forecast-list":""}" role="group" aria-label="Search results by exposure">
+      ${predictions?'<div class="forecast-columns" aria-hidden="true"><span>UTC</span><span>Band</span><span>Search</span><span>Fit S/N</span><span>Sim. 7×</span></div>':""}
+      ${set.map(({r,i,preview})=>`<button type="button" data-peak="row" data-idx="${i}" aria-current="${r===row}" data-state="${h(peakState(r))}">
+       <span>${h(when(r).replace(" UTC",""))}</span><span>${h(wave(r))}</span><span>${h(peakName(r))}</span><span>${finite(chosenPeak(r)?.snr)?number(chosenPeak(r).snr,2)+"σ":"—"}</span>${predictions?previewCell(preview):""}</button>`).join("")||para("No images in this group.")}
       </div><p class="compact">UTC · select a row to locate it on the sky. Filters affect the table only.</p></section>
       <section>${skyChart(ctx)}<output class="peak-reading">${h(peakReadout(ctx))}</output></section></div>
     ${peakDetail(row,ctx.data)}

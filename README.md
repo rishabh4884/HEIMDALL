@@ -57,7 +57,7 @@ Inspect [native pixel fits](docs/IMAGE_CHECKS.md), [matched visits](docs/REPEATE
 
 For crowded images, [test how an added source would appear](docs/CONTRAST_RESPONSE.md) at the target and nearby sky positions. Compare matched filters on the same pixels without modifying the saved search.
 
-The [recovery forecast evaluation](docs/RECOVERY_FORECAST.md) includes 12 fresh sky directions, simpler baselines and both in-range and full-sample errors. It measures a prediction about simulated sources in the images. Real source detections are evaluated separately.
+Open **Blind peaks → Table ↗** to preview simulated-source recovery for each eligible exposure. Select **Measure 7×** to compare the model with the actual filter response in a linked window. The [forecast evaluation](docs/RECOVERY_FORECAST.md) covers 12 fresh sky directions, simpler baselines and both in-range and full-sample errors. This experiment leaves real source detections unchanged.
 
 ## Other survey observations
 

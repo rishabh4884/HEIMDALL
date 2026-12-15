@@ -5,9 +5,11 @@ export function companion({ title, className, width=940, height=740, mount, disp
     if (!view || view.win.closed) return null;
     try { return view.win.document === view.doc ? view : null; } catch { return null; }
   }
-  function open() {
+  function open(initiator=window) {
     if (current()) { view.win.focus(); return view; }
-    const win = window.open("", "_blank", `popup,width=${width},height=${height},resizable=yes,scrollbars=yes`);
+    // A click in a detached tool gives that window the browser's user
+    // activation. Open there while the sky still owns the linked state.
+    const win = initiator.open("", "_blank", `popup,width=${width},height=${height},resizable=yes,scrollbars=yes`);
     if (!win) return null;
     win.opener = null;
     const doc = win.document;
